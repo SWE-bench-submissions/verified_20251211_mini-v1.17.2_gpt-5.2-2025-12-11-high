@@ -1,0 +1,69 @@
+diff --git a/django/core/management/__init__.py b/django/core/management/__init__.py
+index 5f2e64761e..6b372903bd 100644
+--- a/django/core/management/__init__.py
++++ b/django/core/management/__init__.py
+@@ -129,13 +129,59 @@ def call_command(command_name, *args, **options):
+             else:
+                 yield opt
+ 
++    def get_mutually_exclusive_groups(parser):
++        # Mutually exclusive groups and groups from sub-parser choices.
++        yield from parser._mutually_exclusive_groups
++        for opt in parser._actions:
++            if isinstance(opt, _SubParsersAction):
++                for sub_opt in opt.choices.values():
++                    yield from get_mutually_exclusive_groups(sub_opt)
++
++    def option_to_arg_strings(opt, value):
++        option = min(opt.option_strings)
++        # Options that take no value (e.g. store_true).
++        if opt.nargs == 0:
++            # Include the option if its value differs from the default, which
++            # matches whether it would have been provided on the command line.
++            return [option] if value != opt.default else []
++        # Options with an optional value (nargs='?') can be passed without an
++        # explicit value to avoid type casting issues when value is None.
++        if opt.nargs == '?':
++            if value is None:
++                return [option]
++            return ['{}={}'.format(option, value)]
++        values = value if isinstance(value, (list, tuple)) else [value]
++        if opt.nargs in ('*', '+') or (isinstance(opt.nargs, int) and opt.nargs > 1):
++            return [option, *[str(v) for v in values]]
++        if not values:
++            return [option]
++        return ['{}={}'.format(option, values[0])]
++
+     parser_actions = list(get_actions(parser))
+-    # Any required arguments which are passed in via **options must be passed
+-    # to parse_args().
+-    parse_args += [
+-        '{}={}'.format(min(opt.option_strings), arg_options[opt.dest])
+-        for opt in parser_actions if opt.required and opt.dest in options
++    required_group_actions = [
++        opt
++        for group in get_mutually_exclusive_groups(parser) if group.required
++        for opt in group._group_actions
++    ]
++    # Any required arguments which are passed in via **options, and any
++    # arguments passed in via **options that are part of a required mutually
++    # exclusive group, must be passed to parse_args().
++    actions_to_parse = [
++        *[
++            opt for opt in parser_actions
++            if opt.required and opt.dest in arg_options
++        ],
++        *[
++            opt for opt in required_group_actions
++            if opt.dest in arg_options
++        ],
+     ]
++    seen = set()
++    for opt in actions_to_parse:
++        if opt in seen:
++            continue
++        seen.add(opt)
++        parse_args.extend(option_to_arg_strings(opt, arg_options[opt.dest]))
+     defaults = parser.parse_args(args=parse_args)
+     defaults = dict(defaults._get_kwargs(), **arg_options)
+     # Raise an error if any unknown options were passed.

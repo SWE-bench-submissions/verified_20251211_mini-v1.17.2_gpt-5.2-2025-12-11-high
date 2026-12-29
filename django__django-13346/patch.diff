@@ -1,0 +1,46 @@
+diff --git a/django/db/models/fields/json.py b/django/db/models/fields/json.py
+index fafc1beee8..202b4db7fc 100644
+--- a/django/db/models/fields/json.py
++++ b/django/db/models/fields/json.py
+@@ -423,6 +423,33 @@ class KeyTransformExact(JSONExact):
+         return super().as_sql(compiler, connection)
+ 
+ 
++
++class KeyTransformIn(lookups.In):
++    def batch_process_rhs(self, compiler, connection, rhs=None):
++        sqls, sqls_params = super().batch_process_rhs(compiler, connection, rhs)
++        if connection.vendor in {'mysql', 'sqlite'}:
++            # Convert params (JSON-encoded strings from JSONField.get_prep_value())
++            # into JSON so they're comparable to JSON key transforms.
++            sqls = tuple(
++                "JSON_EXTRACT(%s, '$')" if sql == '%s' else sql
++                for sql in sqls
++            )
++        elif connection.vendor == 'oracle':
++            # Convert params (JSON-encoded strings) into JSON-aware expressions
++            # comparable to JSON key transforms. Keep one bind param per element
++            # so large IN lists can still be split safely.
++            if len(sqls) == len(sqls_params) and all(sql == '%s' for sql in sqls):
++                new_sqls = []
++                new_params = []
++                for value in sqls_params:
++                    loaded = json.loads(value)
++                    function = 'JSON_QUERY' if isinstance(loaded, (list, dict)) else 'JSON_VALUE'
++                    new_sqls.append("%s(%%s, '$.value')" % function)
++                    new_params.append(json.dumps({'value': loaded}))
++                sqls, sqls_params = tuple(new_sqls), tuple(new_params)
++        return sqls, sqls_params
++
++
+ class KeyTransformIExact(CaseInsensitiveMixin, KeyTransformTextLookupMixin, lookups.IExact):
+     pass
+ 
+@@ -480,6 +507,7 @@ class KeyTransformGte(KeyTransformNumericLookupMixin, lookups.GreaterThanOrEqual
+ 
+ 
+ KeyTransform.register_lookup(KeyTransformExact)
++KeyTransform.register_lookup(KeyTransformIn)
+ KeyTransform.register_lookup(KeyTransformIExact)
+ KeyTransform.register_lookup(KeyTransformIsNull)
+ KeyTransform.register_lookup(KeyTransformIContains)

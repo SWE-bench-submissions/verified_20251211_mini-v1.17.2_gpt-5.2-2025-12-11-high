@@ -1,0 +1,167 @@
+diff --git a/sphinx/domains/python.py b/sphinx/domains/python.py
+index 9875a9f4b..66650485d 100644
+--- a/sphinx/domains/python.py
++++ b/sphinx/domains/python.py
+@@ -109,25 +109,71 @@ def type_to_xref(text: str, env: BuildEnvironment = None) -> addnodes.pending_xr
+ 
+ def _parse_annotation(annotation: str, env: BuildEnvironment = None) -> List[Node]:
+     """Parse type annotation."""
+-    def unparse(node: ast.AST) -> List[Node]:
++    def _name_to_text(node: ast.AST) -> str:
++        if isinstance(node, ast.Name):
++            return node.id
++        elif isinstance(node, ast.Attribute):
++            return "%s.%s" % (_name_to_text(node.value), node.attr)
++        else:
++            raise SyntaxError  # unsupported syntax
++
++    def _is_typing_literal(node: ast.AST) -> bool:
++        # Detect typing.Literal and typing_extensions.Literal and also unqualified Literal.
++        if isinstance(node, ast.Name):
++            return node.id == 'Literal'
++        elif isinstance(node, ast.Attribute):
++            return node.attr == 'Literal'
++        else:
++            return False
++
++    def unparse(node: ast.AST, in_literal: bool = False) -> List[Node]:
+         if isinstance(node, ast.Attribute):
+-            return [nodes.Text("%s.%s" % (unparse(node.value)[0], node.attr))]
++            fullname = _name_to_text(node)
++            if in_literal:
++                return [addnodes.desc_sig_name(fullname, fullname)]
++            else:
++                return [nodes.Text(fullname)]
+         elif isinstance(node, ast.BinOp):
+-            result: List[Node] = unparse(node.left)
+-            result.extend(unparse(node.op))
+-            result.extend(unparse(node.right))
++            result: List[Node] = unparse(node.left, in_literal=in_literal)
++            result.extend(unparse(node.op, in_literal=in_literal))
++            result.extend(unparse(node.right, in_literal=in_literal))
+             return result
+         elif isinstance(node, ast.BitOr):
+             return [nodes.Text(' '), addnodes.desc_sig_punctuation('', '|'), nodes.Text(' ')]
++        elif isinstance(node, ast.UnaryOp):
++            # mainly for negative numbers in Literal[] (ex. Literal[-1])
++            if isinstance(node.op, ast.UAdd):
++                result = [addnodes.desc_sig_operator('', '+')]
++            elif isinstance(node.op, ast.USub):
++                result = [addnodes.desc_sig_operator('', '-')]
++            else:
++                raise SyntaxError  # unsupported syntax
++
++            result.extend(unparse(node.operand, in_literal=in_literal))
++            return result
+         elif isinstance(node, ast.Constant):  # type: ignore
+             if node.value is Ellipsis:
+                 return [addnodes.desc_sig_punctuation('', "...")]
++            elif in_literal:
++                value = node.value
++                if value is None:
++                    return [addnodes.desc_sig_keyword('', 'None')]
++                elif value is True:
++                    return [addnodes.desc_sig_keyword('', 'True')]
++                elif value is False:
++                    return [addnodes.desc_sig_keyword('', 'False')]
++                elif isinstance(value, (int, float, complex)) and not isinstance(value, bool):
++                    text = repr(value)
++                    return [addnodes.desc_sig_literal_number(text, text)]
++                else:
++                    text = repr(value)
++                    return [addnodes.desc_sig_literal_string(text, text)]
+             else:
+-                return [nodes.Text(node.value)]
++                return [nodes.Text(str(node.value))]
+         elif isinstance(node, ast.Expr):
+-            return unparse(node.value)
++            return unparse(node.value, in_literal=in_literal)
+         elif isinstance(node, ast.Index):
+-            return unparse(node.value)
++            return unparse(node.value, in_literal=in_literal)
+         elif isinstance(node, ast.List):
+             result = [addnodes.desc_sig_punctuation('', '[')]
+             if node.elts:
+@@ -135,26 +181,30 @@ def _parse_annotation(annotation: str, env: BuildEnvironment = None) -> List[Nod
+                 # last element of result if the for-loop was run at least
+                 # once
+                 for elem in node.elts:
+-                    result.extend(unparse(elem))
++                    result.extend(unparse(elem, in_literal=in_literal))
+                     result.append(addnodes.desc_sig_punctuation('', ', '))
+                 result.pop()
+             result.append(addnodes.desc_sig_punctuation('', ']'))
+             return result
+         elif isinstance(node, ast.Module):
+-            return sum((unparse(e) for e in node.body), [])
++            return sum((unparse(e, in_literal=in_literal) for e in node.body), [])
+         elif isinstance(node, ast.Name):
+-            return [nodes.Text(node.id)]
++            if in_literal:
++                return [addnodes.desc_sig_name(node.id, node.id)]
++            else:
++                return [nodes.Text(node.id)]
+         elif isinstance(node, ast.Subscript):
+-            result = unparse(node.value)
++            is_literal = _is_typing_literal(node.value)
++            result = unparse(node.value, in_literal=in_literal)
+             result.append(addnodes.desc_sig_punctuation('', '['))
+-            result.extend(unparse(node.slice))
++            result.extend(unparse(node.slice, in_literal=is_literal))
+             result.append(addnodes.desc_sig_punctuation('', ']'))
+             return result
+         elif isinstance(node, ast.Tuple):
+             if node.elts:
+                 result = []
+                 for elem in node.elts:
+-                    result.extend(unparse(elem))
++                    result.extend(unparse(elem, in_literal=in_literal))
+                     result.append(addnodes.desc_sig_punctuation('', ', '))
+                 result.pop()
+             else:
+@@ -163,14 +213,43 @@ def _parse_annotation(annotation: str, env: BuildEnvironment = None) -> List[Nod
+ 
+             return result
+         else:
++            # Support legacy nodes (py37 and below / typed_ast) where literals are represented
++            # by NameConstant/Num/Str/Bytes.
+             if sys.version_info < (3, 8):
+                 if isinstance(node, ast.Ellipsis):
+                     return [addnodes.desc_sig_punctuation('', "...")]
+                 elif isinstance(node, ast.NameConstant):
+-                    return [nodes.Text(node.value)]
++                    if in_literal:
++                        if node.value is None:
++                            return [addnodes.desc_sig_keyword('', 'None')]
++                        elif node.value is True:
++                            return [addnodes.desc_sig_keyword('', 'True')]
++                        elif node.value is False:
++                            return [addnodes.desc_sig_keyword('', 'False')]
++                        else:
++                            return [addnodes.desc_sig_name(str(node.value), str(node.value))]
++                    else:
++                        return [nodes.Text(str(node.value))]
++                elif isinstance(node, ast.Num):
++                    if in_literal:
++                        text = repr(node.n)
++                        return [addnodes.desc_sig_literal_number(text, text)]
++                    else:
++                        return [nodes.Text(str(node.n))]
++                elif isinstance(node, ast.Str):
++                    text = repr(node.s) if in_literal else str(node.s)
++                    if in_literal:
++                        return [addnodes.desc_sig_literal_string(text, text)]
++                    else:
++                        return [nodes.Text(text)]
++                elif isinstance(node, ast.Bytes):
++                    text = repr(node.s) if in_literal else str(node.s)
++                    if in_literal:
++                        return [addnodes.desc_sig_literal_string(text, text)]
++                    else:
++                        return [nodes.Text(text)]
+ 
+             raise SyntaxError  # unsupported syntax
+-
+     if env is None:
+         warnings.warn("The env parameter for _parse_annotation becomes required now.",
+                       RemovedInSphinx50Warning, stacklevel=2)

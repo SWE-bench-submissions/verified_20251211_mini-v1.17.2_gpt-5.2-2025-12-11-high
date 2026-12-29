@@ -1,0 +1,745 @@
+{
+  "info": {
+    "exit_status": "Submitted",
+    "submission": "diff --git a/astropy/utils/misc.py b/astropy/utils/misc.py\nindex de3fb01d18..f2914c3bf8 100644\n--- a/astropy/utils/misc.py\n+++ b/astropy/utils/misc.py\n@@ -528,13 +528,43 @@ class InheritDocstrings(type):\n                 not key.startswith('_'))\n \n         for key, val in dct.items():\n-            if (inspect.isfunction(val) and\n-                is_public_member(key) and\n-                val.__doc__ is None):\n+            if not is_public_member(key):\n+                continue\n+\n+            # Regular instance methods\n+            if inspect.isfunction(val):\n+                if val.__doc__ is not None:\n+                    continue\n+\n+                for base in cls.__mro__[1:]:\n+                    super_member = getattr(base, key, None)\n+                    if super_member is not None:\n+                        super_doc = getattr(super_member, '__doc__', None)\n+                        if super_doc is not None:\n+                            val.__doc__ = super_doc\n+                        break\n+\n+            # Properties\n+            elif isinstance(val, property):\n+                if val.__doc__ is not None:\n+                    continue\n+\n                 for base in cls.__mro__[1:]:\n-                    super_method = getattr(base, key, None)\n-                    if super_method is not None:\n-                        val.__doc__ = super_method.__doc__\n+                    super_member = getattr(base, key, None)\n+                    if super_member is not None:\n+                        super_doc = getattr(super_member, '__doc__', None)\n+                        if super_doc is not None:\n+                            # Depending on Python implementation, property.__doc__\n+                            # may not be settable, so fall back to rebuilding the\n+                            # property object if needed.\n+                            try:\n+                                val.__doc__ = super_doc\n+                            except Exception:\n+                                try:\n+                                    new_prop = val.__class__(val.fget, val.fset, val.fdel, super_doc)\n+                                except Exception:\n+                                    new_prop = property(val.fget, val.fset, val.fdel, super_doc)\n+                                setattr(cls, key, new_prop)\n                         break\n \n         super().__init__(name, bases, dct)\n",
+    "model_stats": {
+      "instance_cost": 0.24656659999999997,
+      "api_calls": 13
+    },
+    "mini_version": "1.17.2",
+    "config": {
+      "agent": {
+        "system_template": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.\n",
+        "instance_template": "<pr_description>\nConsider the following PR description:\n{{task}}\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>\n",
+        "timeout_template": "The last command <command>{{action['action']}}</command> timed out and has been killed.\nThe output of the command was:\n <output>\n{{output}}\n</output>\nPlease try another command and make sure to avoid those requiring interactive input.",
+        "format_error_template": "Please always provide EXACTLY ONE action in triple backticks, found {{actions|length}} actions.\n\nPlease format your action in triple backticks as shown in <response_example>.\n\n<response_example>\nHere are some thoughts about why you want to perform the action.\n\n```bash\n<action>\n```\n</response_example>\n\nIf you have completed your assignment, please consult the first message about how to\nsubmit your solution (you will not be able to continue working on this task after that).\n",
+        "action_observation_template": "<returncode>{{output.returncode}}</returncode>\n{% if output.output | length < 10000 -%}\n<output>\n{{ output.output -}}\n</output>\n{%- else -%}\n<warning>\nThe output of your last command was too long.\nPlease try a different command that produces less output.\nIf you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.\nIf you're using grep or find and it produced too much output, you can use a more selective search pattern.\nIf you really need to see something from the full command's output, you can redirect output to a file and then search in that file.\n</warning>\n{%- set elided_chars = output.output | length - 10000 -%}\n<output_head>\n{{ output.output[:5000] }}\n</output_head>\n<elided_chars>\n{{ elided_chars }} characters elided\n</elided_chars>\n<output_tail>\n{{ output.output[-5000:] }}\n</output_tail>\n{%- endif -%}\n",
+        "action_regex": "```bash\\s*\\n(.*?)\\n```",
+        "step_limit": 250,
+        "cost_limit": 3.0
+      },
+      "model": {
+        "model_name": "@openai/gpt-5.2-2025-12-11",
+        "model_kwargs": {
+          "reasoning_effort": "high"
+        },
+        "litellm_model_registry": "/home/klieret/litellm_model_registry.json",
+        "litellm_model_name_override": "",
+        "set_cache_control": null,
+        "cost_tracking": "default"
+      },
+      "environment": {
+        "image": "docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-7166:latest",
+        "cwd": "/testbed",
+        "env": {
+          "PAGER": "cat",
+          "MANPAGER": "cat",
+          "LESS": "-R",
+          "PIP_PROGRESS_BAR": "off",
+          "TQDM_DISABLE": "1"
+        },
+        "forward_env": [],
+        "timeout": 60,
+        "executable": "docker",
+        "run_args": [
+          "--rm"
+        ],
+        "container_timeout": "2h",
+        "pull_timeout": 120
+      },
+      "agent_type": "minisweagent.run.extra.swebench.ProgressTrackingAgent",
+      "model_type": "minisweagent.models.portkey_model.PortkeyModel",
+      "environment_type": "minisweagent.environments.docker.DockerEnvironment"
+    }
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.",
+      "timestamp": 1765480718.0669808
+    },
+    {
+      "role": "user",
+      "content": "<pr_description>\nConsider the following PR description:\nInheritDocstrings metaclass doesn't work for properties\nInside the InheritDocstrings metaclass it uses `inspect.isfunction` which returns `False` for properties.\n\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>",
+      "timestamp": 1765480718.068052
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to locate the implementation of the `InheritDocstrings` metaclass and see how it currently determines which attributes to copy docstrings for. I\u2019ll start by listing the repository contents to find the relevant source files.\n\n```bash\nls -\u10da\u10d0\n```",
+      "timestamp": 1765480719.9449968,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgTOX3LBj6cv6tHadGEtX5pBudJX",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to locate the implementation of the `InheritDocstrings` metaclass and see how it currently determines which attributes to copy docstrings for. I\u2019ll start by listing the repository contents to find the relevant source files.\n\n```bash\nls -\u10da\u10d0\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480718,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 1229,
+            "completion_tokens": 83,
+            "total_tokens": 1312,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 17,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00238875
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>2</returncode>\n<output>\nls: invalid option -- '\ufffd'\nTry 'ls --help' for more information.\n</output>",
+      "timestamp": 1765480720.846438
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The previous `ls` command was malformed due to a non-ASCII flag. I\u2019ll rerun a standard directory listing with the correct `-la` options to inspect the repo structure.\n\n```bash\nls -la\n```",
+      "timestamp": 1765480722.9275348,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgTROMGXjPYxbWKzFteDu6d6s0wZ",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The previous `ls` command was malformed due to a non-ASCII flag. I\u2019ll rerun a standard directory listing with the correct `-la` options to inspect the repo structure.\n\n```bash\nls -la\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480721,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 1329,
+            "completion_tokens": 107,
+            "total_tokens": 1436,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 48,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00299775
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ntotal 500\ndrwxrwxrwx  1 root root   4096 Oct 24  2024 .\ndrwxr-xr-x  1 root root   4096 Dec 11 19:18 ..\n-rw-r--r--  1 root root      0 Oct 24  2024 .astropy-root\ndrwxrwxrwx  2 root root   4096 Oct 24  2024 .circleci\ndrwxrwxrwx  9 root root   4096 Oct 24  2024 .git\n-rw-r--r--  1 root root     73 Oct 24  2024 .gitattributes\n-rw-r--r--  1 root root    766 Oct 24  2024 .gitignore\n-rw-r--r--  1 root root    108 Oct 24  2024 .gitmodules\n-rw-r--r--  1 root root   7645 Oct 24  2024 .mailmap\n-rw-r--r--  1 root root    646 Oct 24  2024 .rtd-environment.yml\n-rw-r--r--  1 root root   7548 Oct 24  2024 .travis.yml\n-rw-r--r--  1 root root 300394 Oct 24  2024 CHANGES.rst\n-rw-r--r--  1 root root   1973 Oct 24  2024 CITATION\n-rw-r--r--  1 root root     96 Oct 24  2024 CODE_OF_CONDUCT.md\n-rw-r--r--  1 root root   6401 Oct 24  2024 CONTRIBUTING.md\n-rw-r--r--  1 root root   1496 Oct 24  2024 LICENSE.rst\n-rw-r--r--  1 root root   1627 Oct 24  2024 MANIFEST.in\n-rw-r--r--  1 root root   2507 Oct 24  2024 README.rst\ndrwxr-xr-x  2 root root   4096 Oct 24  2024 __pycache__\n-rw-r--r--  1 root root  35725 Oct 24  2024 ah_bootstrap.py\n-rw-r--r--  1 root root   1117 Oct 24  2024 appveyor.yml\ndrwxrwxrwx 22 root root   4096 Oct 24  2024 astropy\ndrwxr-xr-x  2 root root   4096 Oct 24  2024 astropy.egg-info\ndrwxr-xr-x  6 root root   4096 Oct 24  2024 astropy_helpers\ndrwxr-xr-x  3 root root   4096 Oct 24  2024 build\ndrwxrwxrwx  6 root root   4096 Oct 24  2024 cextern\n-rw-r--r--  1 root root    159 Oct 24  2024 conftest.py\ndrwxrwxrwx 21 root root   4096 Oct 24  2024 docs\ndrwxrwxrwx  5 root root   4096 Oct 24  2024 examples\n-rw-r--r--  1 root root  12537 Oct 24  2024 ez_setup.py\ndrwxrwxrwx  2 root root   4096 Oct 24  2024 licenses\n-rw-r--r--  1 root root     26 Oct 24  2024 pip-requirements\n-rw-r--r--  1 root root    234 Oct 24  2024 pip-requirements-dev\n-rw-r--r--  1 root root     67 Oct 24  2024 pip-requirements-doc\n-rw-r--r--  1 root root     89 Oct 24  2024 readthedocs.yml\n-rw-r--r--  1 root root    742 Oct 24  2024 setup.cfg\n-rwxr-xr-x  1 root root   4268 Oct 24  2024 setup.py\ndrwxr-xr-x  2 root root   4096 Oct 24  2024 static\n</output>",
+      "timestamp": 1765480723.1769285
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now I need to find where `InheritDocstrings` is defined and inspect its logic\u2014specifically the part using `inspect.isfunction`. I\u2019ll grep the codebase for the metaclass definition and its usage to pinpoint the file to modify.\n\n```bash\ngrep -RIn --line-number \"class InheritDocstrings\\|InheritDocstrings\" astropy | head -n 50\n```",
+      "timestamp": 1765480725.1289344,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgTTRU20dTTQQurp1wZD7MzzoDdp",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now I need to find where `InheritDocstrings` is defined and inspect its logic\u2014specifically the part using `inspect.isfunction`. I\u2019ll grep the codebase for the metaclass definition and its usage to pinpoint the file to modify.\n\n```bash\ngrep -RIn --line-number \"class InheritDocstrings\\|InheritDocstrings\" astropy | head -n 50\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480723,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 2379,
+            "completion_tokens": 121,
+            "total_tokens": 2500,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 25,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00451325
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nastropy/utils/misc.py:33:           'JsonCustomEncoder', 'indent', 'InheritDocstrings',\nastropy/utils/misc.py:497:class InheritDocstrings(type):\nastropy/utils/misc.py:511:        >>> from astropy.utils.misc import InheritDocstrings\nastropy/utils/misc.py:512:        >>> class A(metaclass=InheritDocstrings):\nastropy/utils/tests/test_misc.py:78:    class Base(metaclass=misc.InheritDocstrings):\nastropy/visualization/stretch.py:11:from ..utils.misc import InheritDocstrings\nastropy/visualization/stretch.py:47:class BaseStretch(BaseTransform, metaclass=InheritDocstrings):\nastropy/visualization/interval.py:12:from ..utils.misc import InheritDocstrings\nastropy/visualization/interval.py:21:class BaseInterval(BaseTransform, metaclass=InheritDocstrings):\nastropy/io/votable/tree.py:24:from ...utils.misc import InheritDocstrings\nastropy/io/votable/tree.py:406:class Element(metaclass=InheritDocstrings):\nastropy/coordinates/representation.py:24:from ..utils.misc import InheritDocstrings\nastropy/coordinates/representation.py:427:class MetaBaseRepresentation(InheritDocstrings, abc.ABCMeta):\nastropy/coordinates/representation.py:1934:class MetaBaseDifferential(InheritDocstrings, abc.ABCMeta):\nastropy/units/format/base.py:2:from ...utils.misc import InheritDocstrings\nastropy/units/format/base.py:5:class _FormatterMeta(InheritDocstrings):\nastropy/units/quantity.py:26:from ..utils.misc import isiterable, InheritDocstrings\nastropy/units/quantity.py:200:class Quantity(np.ndarray, metaclass=InheritDocstrings):\nastropy/units/core.py:18:from ..utils.misc import isiterable, InheritDocstrings\nastropy/units/core.py:486:class UnitBase(metaclass=InheritDocstrings):\nastropy/units/core.py:1730:class _UnitMetaClass(InheritDocstrings):\nastropy/config/configuration.py:23:from ..utils.misc import InheritDocstrings\nastropy/config/configuration.py:160:class ConfigItem(metaclass=InheritDocstrings):\nastropy/constants/constant.py:12:from ..utils.misc import InheritDocstrings\nastropy/constants/constant.py:17:class ConstantMeta(InheritDocstrings):\nastropy/modeling/core.py:39:                     InheritDocstrings, OrderedDescriptorContainer,\nastropy/modeling/core.py:78:class _ModelMeta(OrderedDescriptorContainer, InheritDocstrings, abc.ABCMeta):\n</output>",
+      "timestamp": 1765480732.7270572
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The metaclass is defined in `astropy/utils/misc.py`. I\u2019ll inspect the relevant section around its definition to see how it currently checks for functions (and why properties are being skipped), so I can plan a safe modification.\n\n```bash\nnl -ba astropy/utils/misc.py | sed -n '470,580p'\n```",
+      "timestamp": 1765480734.2634828,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgTc6EpeIFLww8G4tTbzWcsURBnx",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The metaclass is defined in `astropy/utils/misc.py`. I\u2019ll inspect the relevant section around its definition to see how it currently checks for functions (and why properties are being skipped), so I can plan a safe modification.\n\n```bash\nnl -ba astropy/utils/misc.py | sed -n '470,580p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480732,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 3076,
+            "completion_tokens": 102,
+            "total_tokens": 3178,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 19,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0056489999999999995
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   470\t            s_lower, candidates_lower, n=n, cutoff=cutoff)\n   471\t\n   472\t    if len(matches):\n   473\t        capitalized_matches = set()\n   474\t        for match in matches:\n   475\t            capitalized_matches.update(candidates_lower[match])\n   476\t        matches = capitalized_matches\n   477\t\n   478\t        if fix is not None:\n   479\t            mapped_matches = []\n   480\t            for match in matches:\n   481\t                mapped_matches.extend(fix(match))\n   482\t            matches = mapped_matches\n   483\t\n   484\t        matches = list(set(matches))\n   485\t        matches = sorted(matches)\n   486\t\n   487\t        if len(matches) == 1:\n   488\t            matches = matches[0]\n   489\t        else:\n   490\t            matches = (', '.join(matches[:-1]) + ' or ' +\n   491\t                       matches[-1])\n   492\t        return 'Did you mean {0}?'.format(matches)\n   493\t\n   494\t    return ''\n   495\t\n   496\t\n   497\tclass InheritDocstrings(type):\n   498\t    \"\"\"\n   499\t    This metaclass makes methods of a class automatically have their\n   500\t    docstrings filled in from the methods they override in the base\n   501\t    class.\n   502\t\n   503\t    If the class uses multiple inheritance, the docstring will be\n   504\t    chosen from the first class in the bases list, in the same way as\n   505\t    methods are normally resolved in Python.  If this results in\n   506\t    selecting the wrong docstring, the docstring will need to be\n   507\t    explicitly included on the method.\n   508\t\n   509\t    For example::\n   510\t\n   511\t        >>> from astropy.utils.misc import InheritDocstrings\n   512\t        >>> class A(metaclass=InheritDocstrings):\n   513\t        ...     def wiggle(self):\n   514\t        ...         \"Wiggle the thingamajig\"\n   515\t        ...         pass\n   516\t        >>> class B(A):\n   517\t        ...     def wiggle(self):\n   518\t        ...         pass\n   519\t        >>> B.wiggle.__doc__\n   520\t        u'Wiggle the thingamajig'\n   521\t    \"\"\"\n   522\t\n   523\t    def __init__(cls, name, bases, dct):\n   524\t        def is_public_member(key):\n   525\t            return (\n   526\t                (key.startswith('__') and key.endswith('__')\n   527\t                 and len(key) > 4) or\n   528\t                not key.startswith('_'))\n   529\t\n   530\t        for key, val in dct.items():\n   531\t            if (inspect.isfunction(val) and\n   532\t                is_public_member(key) and\n   533\t                val.__doc__ is None):\n   534\t                for base in cls.__mro__[1:]:\n   535\t                    super_method = getattr(base, key, None)\n   536\t                    if super_method is not None:\n   537\t                        val.__doc__ = super_method.__doc__\n   538\t                        break\n   539\t\n   540\t        super().__init__(name, bases, dct)\n   541\t\n   542\t\n   543\tclass OrderedDescriptor(metaclass=abc.ABCMeta):\n   544\t    \"\"\"\n   545\t    Base class for descriptors whose order in the class body should be\n   546\t    preserved.  Intended for use in concert with the\n   547\t    `OrderedDescriptorContainer` metaclass.\n   548\t\n   549\t    Subclasses of `OrderedDescriptor` must define a value for a class attribute\n   550\t    called ``_class_attribute_``.  This is the name of a class attribute on the\n   551\t    *container* class for these descriptors, which will be set to an\n   552\t    `~collections.OrderedDict` at class creation time.  This\n   553\t    `~collections.OrderedDict` will contain a mapping of all class attributes\n   554\t    that were assigned instances of the `OrderedDescriptor` subclass, to the\n   555\t    instances themselves.  See the documentation for\n   556\t    `OrderedDescriptorContainer` for a concrete example.\n   557\t\n   558\t    Optionally, subclasses of `OrderedDescriptor` may define a value for a\n   559\t    class attribute called ``_name_attribute_``.  This should be the name of\n   560\t    an attribute on instances of the subclass.  When specified, during\n   561\t    creation of a class containing these descriptors, the name attribute on\n   562\t    each instance will be set to the name of the class attribute it was\n   563\t    assigned to on the class.\n   564\t\n   565\t    .. note::\n   566\t\n   567\t        Although this class is intended for use with *descriptors* (i.e.\n   568\t        classes that define any of the ``__get__``, ``__set__``, or\n   569\t        ``__delete__`` magic methods), this base class is not itself a\n   570\t        descriptor, and technically this could be used for classes that are\n   571\t        not descriptors too.  However, use with descriptors is the original\n   572\t        intended purpose.\n   573\t    \"\"\"\n   574\t\n   575\t    # This id increments for each OrderedDescriptor instance created, so they\n   576\t    # are always ordered in the order they were created.  Class bodies are\n   577\t    # guaranteed to be executed from top to bottom.  Not sure if this is\n   578\t    # thread-safe though.\n   579\t    _nextid = 1\n   580\t\n</output>",
+      "timestamp": 1765480734.8153903
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll reproduce the reported issue with a small Python snippet: define a base class using `InheritDocstrings` with a documented `@property`, then override that property without a docstring and confirm the docstring is not inherited currently. This gives a before/after check for the fix.  \n\n```bash\npython - <<'PY'\nfrom astropy.utils.misc import InheritDocstrings\n\nclass A(metaclass=InheritDocstrings):\n    @property\n    def x(self):\n        \"doc for x\"\n        return 1\n\nclass B(A):\n    @property\n    def x(self):\n        return 2\n\nprint(\"A.x.__doc__:\", A.x.__doc__)\nprint(\"B.x.__doc__:\", B.x.__doc__)\nPY\n```",
+      "timestamp": 1765480790.2404304,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgTfWOzrtP7akk0IEDgLOdFUZdYt",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll reproduce the reported issue with a small Python snippet: define a base class using `InheritDocstrings` with a documented `@property`, then override that property without a docstring and confirm the docstring is not inherited currently. This gives a before/after check for the fix.  \n\n```bash\npython - <<'PY'\nfrom astropy.utils.misc import InheritDocstrings\n\nclass A(metaclass=InheritDocstrings):\n    @property\n    def x(self):\n        \"doc for x\"\n        return 1\n\nclass B(A):\n    @property\n    def x(self):\n        return 2\n\nprint(\"A.x.__doc__:\", A.x.__doc__)\nprint(\"B.x.__doc__:\", B.x.__doc__)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480735,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 4449,
+            "completion_tokens": 4106,
+            "total_tokens": 8555,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3934,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 2944
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.05822495
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nA.x.__doc__: doc for x\nB.x.__doc__: None\n</output>",
+      "timestamp": 1765480795.6290765
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019m going to update the `InheritDocstrings` metaclass in `astropy/utils/misc.py` so it can also inherit docstrings for `@property` attributes. Before editing, I\u2019ll quickly inspect the imports at the top of the file to confirm `inspect` is already available and to understand existing style/structure.  \n\n```bash\nnl -ba astropy/utils/misc.py | sed -n '1,80p'\n```",
+      "timestamp": 1765480839.4124768,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgUdu6TDPmWdJPTAi4IEyso8X3my",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019m going to update the `InheritDocstrings` metaclass in `astropy/utils/misc.py` so it can also inherit docstrings for `@property` attributes. Before editing, I\u2019ll quickly inspect the imports at the top of the file to confirm `inspect` is already available and to understand existing style/structure.  \n\n```bash\nnl -ba astropy/utils/misc.py | sed -n '1,80p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480795,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 4652,
+            "completion_tokens": 2611,
+            "total_tokens": 7263,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2505,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.043211
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n     1\t# -*- coding: utf-8 -*-\n     2\t# Licensed under a 3-clause BSD style license - see LICENSE.rst\n     3\t\"\"\"\n     4\tA \"grab bag\" of relatively small general-purpose utilities that don't have\n     5\ta clear module/package to live in.\n     6\t\"\"\"\n     7\t\n     8\t\n     9\t\n    10\timport abc\n    11\timport contextlib\n    12\timport difflib\n    13\timport inspect\n    14\timport json\n    15\timport os\n    16\timport signal\n    17\timport sys\n    18\timport traceback\n    19\timport unicodedata\n    20\timport locale\n    21\timport threading\n    22\timport re\n    23\timport urllib.request\n    24\t\n    25\tfrom itertools import zip_longest\n    26\tfrom contextlib import contextmanager\n    27\tfrom collections import defaultdict, OrderedDict\n    28\t\n    29\t\n    30\t\n    31\t__all__ = ['isiterable', 'silence', 'format_exception', 'NumpyRNGContext',\n    32\t           'find_api_page', 'is_path_hidden', 'walk_skip_hidden',\n    33\t           'JsonCustomEncoder', 'indent', 'InheritDocstrings',\n    34\t           'OrderedDescriptor', 'OrderedDescriptorContainer', 'set_locale',\n    35\t           'ShapedLikeNDArray', 'check_broadcast', 'IncompatibleShapeError',\n    36\t           'dtype_bytes_or_chars']\n    37\t\n    38\t\n    39\tdef isiterable(obj):\n    40\t    \"\"\"Returns `True` if the given object is iterable.\"\"\"\n    41\t\n    42\t    try:\n    43\t        iter(obj)\n    44\t        return True\n    45\t    except TypeError:\n    46\t        return False\n    47\t\n    48\t\n    49\tdef indent(s, shift=1, width=4):\n    50\t    \"\"\"Indent a block of text.  The indentation is applied to each line.\"\"\"\n    51\t\n    52\t    indented = '\\n'.join(' ' * (width * shift) + l if l else ''\n    53\t                         for l in s.splitlines())\n    54\t    if s[-1] == '\\n':\n    55\t        indented += '\\n'\n    56\t\n    57\t    return indented\n    58\t\n    59\t\n    60\tclass _DummyFile:\n    61\t    \"\"\"A noop writeable object.\"\"\"\n    62\t\n    63\t    def write(self, s):\n    64\t        pass\n    65\t\n    66\t\n    67\t@contextlib.contextmanager\n    68\tdef silence():\n    69\t    \"\"\"A context manager that silences sys.stdout and sys.stderr.\"\"\"\n    70\t\n    71\t    old_stdout = sys.stdout\n    72\t    old_stderr = sys.stderr\n    73\t    sys.stdout = _DummyFile()\n    74\t    sys.stderr = _DummyFile()\n    75\t    yield\n    76\t    sys.stdout = old_stdout\n    77\t    sys.stderr = old_stderr\n    78\t\n    79\t\n    80\tdef format_exception(msg, *args, **kwargs):\n</output>",
+      "timestamp": 1765480839.660682
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll patch `astropy/utils/misc.py` to extend `InheritDocstrings` so it also fills in missing docstrings for `@property` attributes. Since property objects may not always allow direct assignment to `__doc__`, I\u2019ll implement a safe fallback that rebuilds the property (or uses `setattr` on the class) when needed, and I\u2019ll avoid prematurely stopping on a base attribute that has no docstring.  \n\n```bash\npython - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"astropy/utils/misc.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = \"\"\"        for key, val in dct.items():\n            if (inspect.isfunction(val) and\n                is_public_member(key) and\n                val.__doc__ is None):\n                for base in cls.__mro__[1:]:\n                    super_method = getattr(base, key, None)\n                    if super_method is not None:\n                        val.__doc__ = super_method.__doc__\n                        break\n\"\"\"\n\nnew = \"\"\"        for key, val in dct.items():\n            if not is_public_member(key):\n                continue\n\n            # Regular instance methods\n            if inspect.isfunction(val):\n                if val.__doc__ is not None:\n                    continue\n\n                for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    super_doc = getattr(super_member, '__doc__', None)\n                    if super_doc is not None:\n                        val.__doc__ = super_doc\n                        break\n\n            # Properties\n            elif isinstance(val, property):\n                if val.__doc__ is not None:\n                    continue\n\n                for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    super_doc = getattr(super_member, '__doc__', None)\n                    if super_doc is not None:\n                        # Depending on Python implementation, property.__doc__\n                        # may not be settable, so fall back to rebuilding the\n                        # property object if needed.\n                        try:\n                            val.__doc__ = super_doc\n                        except Exception:\n                            try:\n                                new_prop = val.__class__(val.fget, val.fset, val.fdel, super_doc)\n                            except Exception:\n                                new_prop = property(val.fget, val.fset, val.fdel, super_doc)\n                            setattr(cls, key, new_prop)\n                        break\n\"\"\"\n\nif old not in text:\n    raise SystemExit(\"Expected block not found; aborting edit to avoid corrupting file.\")\n\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Patched\", path)\nPY\n```",
+      "timestamp": 1765480905.5202835,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgVLazhDl3JcHm0esm5MH8LimADH",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll patch `astropy/utils/misc.py` to extend `InheritDocstrings` so it also fills in missing docstrings for `@property` attributes. Since property objects may not always allow direct assignment to `__doc__`, I\u2019ll implement a safe fallback that rebuilds the property (or uses `setattr` on the class) when needed, and I\u2019ll avoid prematurely stopping on a base attribute that has no docstring.  \n\n```bash\npython - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"astropy/utils/misc.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = \"\"\"        for key, val in dct.items():\n            if (inspect.isfunction(val) and\n                is_public_member(key) and\n                val.__doc__ is None):\n                for base in cls.__mro__[1:]:\n                    super_method = getattr(base, key, None)\n                    if super_method is not None:\n                        val.__doc__ = super_method.__doc__\n                        break\n\"\"\"\n\nnew = \"\"\"        for key, val in dct.items():\n            if not is_public_member(key):\n                continue\n\n            # Regular instance methods\n            if inspect.isfunction(val):\n                if val.__doc__ is not None:\n                    continue\n\n                for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    super_doc = getattr(super_member, '__doc__', None)\n                    if super_doc is not None:\n                        val.__doc__ = super_doc\n                        break\n\n            # Properties\n            elif isinstance(val, property):\n                if val.__doc__ is not None:\n                    continue\n\n                for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    super_doc = getattr(super_member, '__doc__', None)\n                    if super_doc is not None:\n                        # Depending on Python implementation, property.__doc__\n                        # may not be settable, so fall back to rebuilding the\n                        # property object if needed.\n                        try:\n                            val.__doc__ = super_doc\n                        except Exception:\n                            try:\n                                new_prop = val.__class__(val.fget, val.fset, val.fdel, super_doc)\n                            except Exception:\n                                new_prop = property(val.fget, val.fset, val.fdel, super_doc)\n                            setattr(cls, key, new_prop)\n                        break\n\"\"\"\n\nif old not in text:\n    raise SystemExit(\"Expected block not found; aborting edit to avoid corrupting file.\")\n\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Patched\", path)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480839,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 5483,
+            "completion_tokens": 3609,
+            "total_tokens": 9092,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3044,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.05221125
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nPatched astropy/utils/misc.py\n</output>",
+      "timestamp": 1765480906.177046
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll re-run the earlier minimal reproduction script to confirm the property docstring is now inherited for the overridden property. This checks the fix without relying on the test suite.\n\n```bash\npython - <<'PY'\nfrom astropy.utils.misc import InheritDocstrings\n\nclass A(metaclass=InheritDocstrings):\n    @property\n    def x(self):\n        \"doc for x\"\n        return 1\n\nclass B(A):\n    @property\n    def x(self):\n        return 2\n\nprint(\"A.x.__doc__:\", A.x.__doc__)\nprint(\"B.x.__doc__:\", B.x.__doc__)\nPY\n```",
+      "timestamp": 1765480908.0474794,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgWQdnkzfUEkwiprRu8WRzbVMGYI",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll re-run the earlier minimal reproduction script to confirm the property docstring is now inherited for the overridden property. This checks the fix without relying on the test suite.\n\n```bash\npython - <<'PY'\nfrom astropy.utils.misc import InheritDocstrings\n\nclass A(metaclass=InheritDocstrings):\n    @property\n    def x(self):\n        \"doc for x\"\n        return 1\n\nclass B(A):\n    @property\n    def x(self):\n        return 2\n\nprint(\"A.x.__doc__:\", A.x.__doc__)\nprint(\"B.x.__doc__:\", B.x.__doc__)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480906,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6072,
+            "completion_tokens": 139,
+            "total_tokens": 6211,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 4736
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0051128
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nA.x.__doc__: doc for x\nB.x.__doc__: doc for x\n</output>",
+      "timestamp": 1765480909.1673424
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: My current change slightly alters the multiple-inheritance behavior: it keeps searching further bases until it finds a non-None docstring, whereas the original logic stopped at the first resolved attribute in MRO order (even if that docstring was None). I should restore the original semantics by breaking on the first base where the attribute exists, only copying the docstring if it\u2019s non-None. I\u2019ll edit the relevant loop accordingly.\n\n```bash\npython - <<'PY'\nfrom pathlib import Path\nimport re\n\npath = Path(\"astropy/utils/misc.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\n# Patch only the \"for base in cls.__mro__[1:]\" loops we introduced for methods/properties\ntext2 = text\n\n# For methods: ensure we break when super_member exists, not only when super_doc exists\ntext2 = re.sub(\n    r\"\"\"for base in cls\\.__mro__\\[1:\\]:\n\\s+super_member = getattr\\(base, key, None\\)\n\\s+super_doc = getattr\\(super_member, '__doc__', None\\)\n\\s+if super_doc is not None:\n\\s+    val\\.__doc__ = super_doc\n\\s+    break\"\"\",\n    \"\"\"for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    if super_member is not None:\n                        super_doc = getattr(super_member, '__doc__', None)\n                        if super_doc is not None:\n                            val.__doc__ = super_doc\n                        break\"\"\",\n    text2,\n    count=1,\n)\n\n# For properties: same semantics\ntext2 = re.sub(\n    r\"\"\"for base in cls\\.__mro__\\[1:\\]:\n\\s+super_member = getattr\\(base, key, None\\)\n\\s+super_doc = getattr\\(super_member, '__doc__', None\\)\n\\s+if super_doc is not None:\n\\s+    # Depending on Python implementation, property\\.__doc__\n\\s+    # may not be settable, so fall back to rebuilding the\n\\s+    # property object if needed\\.\n\\s+    try:\n\\s+        val\\.__doc__ = super_doc\n\\s+    except Exception:\n\\s+        try:\n\\s+            new_prop = val\\.__class__\\(val\\.fget, val\\.fset, val\\.fdel, super_doc\\)\n\\s+        except Exception:\n\\s+            new_prop = property\\(val\\.fget, val\\.fset, val\\.fdel, super_doc\\)\n\\s+        setattr\\(cls, key, new_prop\\)\n\\s+    break\"\"\",\n    \"\"\"for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    if super_member is not None:\n                        super_doc = getattr(super_member, '__doc__', None)\n                        if super_doc is not None:\n                            # Depending on Python implementation, property.__doc__\n                            # may not be settable, so fall back to rebuilding the\n                            # property object if needed.\n                            try:\n                                val.__doc__ = super_doc\n                            except Exception:\n                                try:\n                                    new_prop = val.__class__(val.fget, val.fset, val.fdel, super_doc)\n                                except Exception:\n                                    new_prop = property(val.fget, val.fset, val.fdel, super_doc)\n                                setattr(cls, key, new_prop)\n                        break\"\"\",\n    text2,\n    count=1,\n)\n\nif text2 == text:\n    raise SystemExit(\"No changes applied\u2014pattern mismatch; aborting to avoid unintended edits.\")\n\npath.write_text(text2, encoding=\"utf-8\")\nprint(\"Adjusted MRO break semantics in\", path)\nPY\n```",
+      "timestamp": 1765480935.0352993,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgWTexbIuBMvtt65mgkCE4AU3ilS",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: My current change slightly alters the multiple-inheritance behavior: it keeps searching further bases until it finds a non-None docstring, whereas the original logic stopped at the first resolved attribute in MRO order (even if that docstring was None). I should restore the original semantics by breaking on the first base where the attribute exists, only copying the docstring if it\u2019s non-None. I\u2019ll edit the relevant loop accordingly.\n\n```bash\npython - <<'PY'\nfrom pathlib import Path\nimport re\n\npath = Path(\"astropy/utils/misc.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\n# Patch only the \"for base in cls.__mro__[1:]\" loops we introduced for methods/properties\ntext2 = text\n\n# For methods: ensure we break when super_member exists, not only when super_doc exists\ntext2 = re.sub(\n    r\"\"\"for base in cls\\.__mro__\\[1:\\]:\n\\s+super_member = getattr\\(base, key, None\\)\n\\s+super_doc = getattr\\(super_member, '__doc__', None\\)\n\\s+if super_doc is not None:\n\\s+    val\\.__doc__ = super_doc\n\\s+    break\"\"\",\n    \"\"\"for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    if super_member is not None:\n                        super_doc = getattr(super_member, '__doc__', None)\n                        if super_doc is not None:\n                            val.__doc__ = super_doc\n                        break\"\"\",\n    text2,\n    count=1,\n)\n\n# For properties: same semantics\ntext2 = re.sub(\n    r\"\"\"for base in cls\\.__mro__\\[1:\\]:\n\\s+super_member = getattr\\(base, key, None\\)\n\\s+super_doc = getattr\\(super_member, '__doc__', None\\)\n\\s+if super_doc is not None:\n\\s+    # Depending on Python implementation, property\\.__doc__\n\\s+    # may not be settable, so fall back to rebuilding the\n\\s+    # property object if needed\\.\n\\s+    try:\n\\s+        val\\.__doc__ = super_doc\n\\s+    except Exception:\n\\s+        try:\n\\s+            new_prop = val\\.__class__\\(val\\.fget, val\\.fset, val\\.fdel, super_doc\\)\n\\s+        except Exception:\n\\s+            new_prop = property\\(val\\.fget, val\\.fset, val\\.fdel, super_doc\\)\n\\s+        setattr\\(cls, key, new_prop\\)\n\\s+    break\"\"\",\n    \"\"\"for base in cls.__mro__[1:]:\n                    super_member = getattr(base, key, None)\n                    if super_member is not None:\n                        super_doc = getattr(super_member, '__doc__', None)\n                        if super_doc is not None:\n                            # Depending on Python implementation, property.__doc__\n                            # may not be settable, so fall back to rebuilding the\n                            # property object if needed.\n                            try:\n                                val.__doc__ = super_doc\n                            except Exception:\n                                try:\n                                    new_prop = val.__class__(val.fget, val.fset, val.fdel, super_doc)\n                                except Exception:\n                                    new_prop = property(val.fget, val.fset, val.fdel, super_doc)\n                                setattr(cls, key, new_prop)\n                        break\"\"\",\n    text2,\n    count=1,\n)\n\nif text2 == text:\n    raise SystemExit(\"No changes applied\u2014pattern mismatch; aborting to avoid unintended edits.\")\n\npath.write_text(text2, encoding=\"utf-8\")\nprint(\"Adjusted MRO break semantics in\", path)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480909,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6251,
+            "completion_tokens": 1995,
+            "total_tokens": 8246,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1203,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.02778125
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nAdjusted MRO break semantics in astropy/utils/misc.py\n</output>",
+      "timestamp": 1765480935.1954372
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll quickly inspect the updated section of `InheritDocstrings` to ensure indentation and logic are correct after the regex-based edit, and that we still break on first found attribute while copying the doc if available.\n\n```bash\nnl -ba astropy/utils/misc.py | sed -n '510,585p'\n```",
+      "timestamp": 1765480936.835707,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgWttTmP1ehsckayFBz6TLutPB3v",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll quickly inspect the updated section of `InheritDocstrings` to ensure indentation and logic are correct after the regex-based edit, and that we still break on first found attribute while copying the doc if available.\n\n```bash\nnl -ba astropy/utils/misc.py | sed -n '510,585p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480935,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 7072,
+            "completion_tokens": 73,
+            "total_tokens": 7145,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.013398
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   510\t\n   511\t        >>> from astropy.utils.misc import InheritDocstrings\n   512\t        >>> class A(metaclass=InheritDocstrings):\n   513\t        ...     def wiggle(self):\n   514\t        ...         \"Wiggle the thingamajig\"\n   515\t        ...         pass\n   516\t        >>> class B(A):\n   517\t        ...     def wiggle(self):\n   518\t        ...         pass\n   519\t        >>> B.wiggle.__doc__\n   520\t        u'Wiggle the thingamajig'\n   521\t    \"\"\"\n   522\t\n   523\t    def __init__(cls, name, bases, dct):\n   524\t        def is_public_member(key):\n   525\t            return (\n   526\t                (key.startswith('__') and key.endswith('__')\n   527\t                 and len(key) > 4) or\n   528\t                not key.startswith('_'))\n   529\t\n   530\t        for key, val in dct.items():\n   531\t            if not is_public_member(key):\n   532\t                continue\n   533\t\n   534\t            # Regular instance methods\n   535\t            if inspect.isfunction(val):\n   536\t                if val.__doc__ is not None:\n   537\t                    continue\n   538\t\n   539\t                for base in cls.__mro__[1:]:\n   540\t                    super_member = getattr(base, key, None)\n   541\t                    if super_member is not None:\n   542\t                        super_doc = getattr(super_member, '__doc__', None)\n   543\t                        if super_doc is not None:\n   544\t                            val.__doc__ = super_doc\n   545\t                        break\n   546\t\n   547\t            # Properties\n   548\t            elif isinstance(val, property):\n   549\t                if val.__doc__ is not None:\n   550\t                    continue\n   551\t\n   552\t                for base in cls.__mro__[1:]:\n   553\t                    super_member = getattr(base, key, None)\n   554\t                    if super_member is not None:\n   555\t                        super_doc = getattr(super_member, '__doc__', None)\n   556\t                        if super_doc is not None:\n   557\t                            # Depending on Python implementation, property.__doc__\n   558\t                            # may not be settable, so fall back to rebuilding the\n   559\t                            # property object if needed.\n   560\t                            try:\n   561\t                                val.__doc__ = super_doc\n   562\t                            except Exception:\n   563\t                                try:\n   564\t                                    new_prop = val.__class__(val.fget, val.fset, val.fdel, super_doc)\n   565\t                                except Exception:\n   566\t                                    new_prop = property(val.fget, val.fset, val.fdel, super_doc)\n   567\t                                setattr(cls, key, new_prop)\n   568\t                        break\n   569\t\n   570\t        super().__init__(name, bases, dct)\n   571\t\n   572\t\n   573\tclass OrderedDescriptor(metaclass=abc.ABCMeta):\n   574\t    \"\"\"\n   575\t    Base class for descriptors whose order in the class body should be\n   576\t    preserved.  Intended for use in concert with the\n   577\t    `OrderedDescriptorContainer` metaclass.\n   578\t\n   579\t    Subclasses of `OrderedDescriptor` must define a value for a class attribute\n   580\t    called ``_class_attribute_``.  This is the name of a class attribute on the\n   581\t    *container* class for these descriptors, which will be set to an\n   582\t    `~collections.OrderedDict` at class creation time.  This\n   583\t    `~collections.OrderedDict` will contain a mapping of all class attributes\n   584\t    that were assigned instances of the `OrderedDescriptor` subclass, to the\n   585\t    instances themselves.  See the documentation for\n</output>",
+      "timestamp": 1765480936.9724658
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I want to validate two important behaviors: (1) multiple inheritance still follows the original \u201cfirst base that defines the attribute wins\u201d semantics (even if its docstring is None), and (2) for properties with setters/deleters, inheriting the docstring doesn\u2019t break the descriptor (fget/fset/fdel preserved). I\u2019ll run a small Python snippet to exercise these cases.\n\n```bash\npython - <<'PY'\nfrom astropy.utils.misc import InheritDocstrings\n\n# (1) Multiple inheritance semantics: if the first base defines the attribute\n# but has no docstring, we should NOT skip to a later base with a docstring.\nclass Base1(metaclass=InheritDocstrings):\n    @property\n    def p(self):\n        return 1  # no docstring -> property.__doc__ is None\n\nclass Base2(metaclass=InheritDocstrings):\n    @property\n    def p(self):\n        \"doc from Base2\"\n        return 2\n\nclass Child(Base1, Base2):\n    @property\n    def p(self):\n        return 3\n\nprint(\"Child.p.__doc__ (should be None):\", Child.p.__doc__)\n\n# (2) Property with setter: ensure fget/fset stay intact when inheriting docs\nclass WithSetter(metaclass=InheritDocstrings):\n    @property\n    def q(self):\n        \"doc for q\"\n        return getattr(self, \"_q\", None)\n\n    @q.setter\n    def q(self, value):\n        self._q = value\n\nclass OverrideSetter(WithSetter):\n    @property\n    def q(self):\n        return getattr(self, \"_q\", \"override\")\n\n    @q.setter\n    def q(self, value):\n        self._q = (\"set\", value)\n\nprint(\"OverrideSetter.q.__doc__ (should be 'doc for q'):\", OverrideSetter.q.__doc__)\nprint(\"Has fget:\", OverrideSetter.q.fget is not None, \"Has fset:\", OverrideSetter.q.fset is not None)\n\no = OverrideSetter()\no.q = 10\nprint(\"Setter behavior preserved:\", o._q)\nPY\n```",
+      "timestamp": 1765480975.2960036,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgWvbbgtF4yGzHKxgllCAq9KsdPh",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I want to validate two important behaviors: (1) multiple inheritance still follows the original \u201cfirst base that defines the attribute wins\u201d semantics (even if its docstring is None), and (2) for properties with setters/deleters, inheriting the docstring doesn\u2019t break the descriptor (fget/fset/fdel preserved). I\u2019ll run a small Python snippet to exercise these cases.\n\n```bash\npython - <<'PY'\nfrom astropy.utils.misc import InheritDocstrings\n\n# (1) Multiple inheritance semantics: if the first base defines the attribute\n# but has no docstring, we should NOT skip to a later base with a docstring.\nclass Base1(metaclass=InheritDocstrings):\n    @property\n    def p(self):\n        return 1  # no docstring -> property.__doc__ is None\n\nclass Base2(metaclass=InheritDocstrings):\n    @property\n    def p(self):\n        \"doc from Base2\"\n        return 2\n\nclass Child(Base1, Base2):\n    @property\n    def p(self):\n        return 3\n\nprint(\"Child.p.__doc__ (should be None):\", Child.p.__doc__)\n\n# (2) Property with setter: ensure fget/fset stay intact when inheriting docs\nclass WithSetter(metaclass=InheritDocstrings):\n    @property\n    def q(self):\n        \"doc for q\"\n        return getattr(self, \"_q\", None)\n\n    @q.setter\n    def q(self, value):\n        self._q = value\n\nclass OverrideSetter(WithSetter):\n    @property\n    def q(self):\n        return getattr(self, \"_q\", \"override\")\n\n    @q.setter\n    def q(self, value):\n        self._q = (\"set\", value)\n\nprint(\"OverrideSetter.q.__doc__ (should be 'doc for q'):\", OverrideSetter.q.__doc__)\nprint(\"Has fget:\", OverrideSetter.q.fget is not None, \"Has fset:\", OverrideSetter.q.fset is not None)\n\no = OverrideSetter()\no.q = 10\nprint(\"Setter behavior preserved:\", o._q)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480937,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8038,
+            "completion_tokens": 1784,
+            "total_tokens": 9822,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1324,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 6016
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0231273
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nChild.p.__doc__ (should be None): None\nOverrideSetter.q.__doc__ (should be 'doc for q'): doc for q\nHas fget: True Has fset: True\nSetter behavior preserved: ('set', 10)\n</output>",
+      "timestamp": 1765480975.8271093
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The fix looks correct in targeted repro scripts, but I should also run the existing utility tests that cover `InheritDocstrings` to ensure no regressions. I\u2019ll run the relevant pytest module.\n\n```bash\npytest -q astropy/utils/tests/test_misc.py -q\n```",
+      "timestamp": 1765480979.6511204,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgXYpRkV99h8tIjcBS4IYLaxRIkD",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The fix looks correct in targeted repro scripts, but I should also run the existing utility tests that cover `InheritDocstrings` to ensure no regressions. I\u2019ll run the relevant pytest module.\n\n```bash\npytest -q astropy/utils/tests/test_misc.py -q\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480976,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8565,
+            "completion_tokens": 175,
+            "total_tokens": 8740,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 105,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00416115
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n..s......                                                                [100%]\n=============================== warnings summary ===============================\nNone\n  Module already imported so cannot be rewritten: astropy.tests.plugins.display\n\n-- Docs: http://doc.pytest.org/en/latest/warnings.html\n</output>",
+      "timestamp": 1765480981.221155
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: With tests passing, I\u2019ll stage and show the diff for submission. This will include only the non-test source change in `astropy/utils/misc.py`.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```",
+      "timestamp": 1765480982.8324523,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgXdcTnu0FqNU65S22UgUV9YMKQa",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: With tests passing, I\u2019ll stage and show the diff for submission. This will include only the non-test source change in `astropy/utils/misc.py`.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480981,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8697,
+            "completion_tokens": 62,
+            "total_tokens": 8759,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00379015
+      }
+    },
+    {
+      "role": "user",
+      "content": "diff --git a/astropy/utils/misc.py b/astropy/utils/misc.py\nindex de3fb01d18..f2914c3bf8 100644\n--- a/astropy/utils/misc.py\n+++ b/astropy/utils/misc.py\n@@ -528,13 +528,43 @@ class InheritDocstrings(type):\n                 not key.startswith('_'))\n \n         for key, val in dct.items():\n-            if (inspect.isfunction(val) and\n-                is_public_member(key) and\n-                val.__doc__ is None):\n+            if not is_public_member(key):\n+                continue\n+\n+            # Regular instance methods\n+            if inspect.isfunction(val):\n+                if val.__doc__ is not None:\n+                    continue\n+\n+                for base in cls.__mro__[1:]:\n+                    super_member = getattr(base, key, None)\n+                    if super_member is not None:\n+                        super_doc = getattr(super_member, '__doc__', None)\n+                        if super_doc is not None:\n+                            val.__doc__ = super_doc\n+                        break\n+\n+            # Properties\n+            elif isinstance(val, property):\n+                if val.__doc__ is not None:\n+                    continue\n+\n                 for base in cls.__mro__[1:]:\n-                    super_method = getattr(base, key, None)\n-                    if super_method is not None:\n-                        val.__doc__ = super_method.__doc__\n+                    super_member = getattr(base, key, None)\n+                    if super_member is not None:\n+                        super_doc = getattr(super_member, '__doc__', None)\n+                        if super_doc is not None:\n+                            # Depending on Python implementation, property.__doc__\n+                            # may not be settable, so fall back to rebuilding the\n+                            # property object if needed.\n+                            try:\n+                                val.__doc__ = super_doc\n+                            except Exception:\n+                                try:\n+                                    new_prop = val.__class__(val.fget, val.fset, val.fdel, super_doc)\n+                                except Exception:\n+                                    new_prop = property(val.fget, val.fset, val.fdel, super_doc)\n+                                setattr(cls, key, new_prop)\n                         break\n \n         super().__init__(name, bases, dct)\n",
+      "timestamp": 1765480985.903617
+    }
+  ],
+  "trajectory_format": "mini-swe-agent-1",
+  "instance_id": "astropy__astropy-7166"
+}

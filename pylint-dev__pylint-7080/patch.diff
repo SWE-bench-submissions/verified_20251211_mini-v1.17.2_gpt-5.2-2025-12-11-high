@@ -1,0 +1,53 @@
+diff --git a/pylint/lint/expand_modules.py b/pylint/lint/expand_modules.py
+index 5cacc0371..17283c198 100644
+--- a/pylint/lint/expand_modules.py
++++ b/pylint/lint/expand_modules.py
+@@ -53,10 +53,44 @@ def _is_ignored_file(
+     ignore_list_paths_re: list[Pattern[str]],
+ ) -> bool:
+     basename = os.path.basename(element)
+-    return (
+-        basename in ignore_list
+-        or _is_in_ignore_list_re(basename, ignore_list_re)
+-        or _is_in_ignore_list_re(element, ignore_list_paths_re)
++    if basename in ignore_list or _is_in_ignore_list_re(basename, ignore_list_re):
++        return True
++
++    # NOTE: Paths can come from the filesystem (e.g. via os.walk when using
++    # --recursive) and will use the platform's separator. Users often write
++    # ignore-paths regexes using POSIX separators regardless of platform
++    # (e.g. "^src/gen/.*$"), which would fail to match on Windows where paths
++    # contain backslashes. To keep ignore-paths usable across platforms and
++    # invocation modes, also try normalized and POSIXified variants.
++    normalized = os.path.normpath(element)
++    candidates = {
++        element,
++        normalized,
++        normalized.replace("\\", "/"),
++    }
++    try:
++        rel = os.path.relpath(normalized)
++    except ValueError:
++        # Can happen on Windows when paths are on different drives.
++        rel = None
++    if rel:
++        candidates.add(rel)
++        candidates.add(rel.replace("\\", "/"))
++
++    # Also test trailing-separator variants so ignore-paths patterns like
++    # "^src/gen/.*$" match the directory itself ("src/gen"), which is needed
++    # for recursive discovery to skip entire subtrees.
++    expanded: set[str] = set()
++    for candidate in candidates:
++        expanded.add(candidate)
++        if not candidate.endswith(("/", "\\")):
++            expanded.add(candidate + os.sep)
++            expanded.add(candidate + "/")
++    candidates = expanded
++
++    return any(
++        _is_in_ignore_list_re(candidate, ignore_list_paths_re)
++        for candidate in candidates
+     )
+ 
+ 

@@ -1,0 +1,133 @@
+diff --git a/src/_pytest/reports.py b/src/_pytest/reports.py
+index 4682d5b6e..9cbd8c4b2 100644
+--- a/src/_pytest/reports.py
++++ b/src/_pytest/reports.py
+@@ -12,6 +12,7 @@ from _pytest._code.code import ReprFuncArgs
+ from _pytest._code.code import ReprLocals
+ from _pytest._code.code import ReprTraceback
+ from _pytest._code.code import TerminalRepr
++from _pytest._code.code import ExceptionChainRepr
+ from _pytest.outcomes import skip
+ from _pytest.pathlib import Path
+ 
+@@ -161,10 +162,8 @@ class BaseReport:
+         Experimental method.
+         """
+ 
+-        def disassembled_report(rep):
+-            reprtraceback = rep.longrepr.reprtraceback.__dict__.copy()
+-            reprcrash = rep.longrepr.reprcrash.__dict__.copy()
+-
++        def _serialize_reprtraceback(reprtraceback):
++            reprtraceback = reprtraceback.__dict__.copy()
+             new_entries = []
+             for entry in reprtraceback["reprentries"]:
+                 entry_data = {
+@@ -175,13 +174,44 @@ class BaseReport:
+                     if hasattr(value, "__dict__"):
+                         entry_data["data"][key] = value.__dict__.copy()
+                 new_entries.append(entry_data)
+-
+             reprtraceback["reprentries"] = new_entries
++            return reprtraceback
+ 
++        def _serialize_reprcrash(reprcrash):
++            if reprcrash is None:
++                return None
++            return reprcrash.__dict__.copy()
++
++        def disassembled_report(rep):
++            longrepr = rep.longrepr
++
++            # ExceptionChainRepr: serialize the complete chain so chained exceptions
++            # survive worker->master report transfer (e.g. with pytest-xdist).
++            if isinstance(longrepr, ExceptionChainRepr):
++                chain_data = []
++                for reprtraceback, reprcrash, descr in longrepr.chain:
++                    chain_data.append(
++                        {
++                            "reprtraceback": _serialize_reprtraceback(reprtraceback),
++                            "reprcrash": _serialize_reprcrash(reprcrash),
++                            "descr": descr,
++                        }
++                    )
++                # Keep outermost reprtraceback/reprcrash for backwards compatibility
++                # with older deserializers that don't understand "chain".
++                outer = chain_data[-1]
++                return {
++                    "reprcrash": outer["reprcrash"],
++                    "reprtraceback": outer["reprtraceback"],
++                    "chain": chain_data,
++                    "sections": longrepr.sections,
++                }
++
++            # Regular single-exception representation (ReprExceptionInfo).
+             return {
+-                "reprcrash": reprcrash,
+-                "reprtraceback": reprtraceback,
+-                "sections": rep.longrepr.sections,
++                "reprcrash": _serialize_reprcrash(longrepr.reprcrash),
++                "reprtraceback": _serialize_reprtraceback(longrepr.reprtraceback),
++                "sections": longrepr.sections,
+             }
+ 
+         d = self.__dict__.copy()
+@@ -212,14 +242,8 @@ class BaseReport:
+         Experimental method.
+         """
+         if reportdict["longrepr"]:
+-            if (
+-                "reprcrash" in reportdict["longrepr"]
+-                and "reprtraceback" in reportdict["longrepr"]
+-            ):
+-
+-                reprtraceback = reportdict["longrepr"]["reprtraceback"]
+-                reprcrash = reportdict["longrepr"]["reprcrash"]
+ 
++            def _unserialize_reprtraceback(reprtraceback):
+                 unserialized_entries = []
+                 reprentry = None
+                 for entry_data in reprtraceback["reprentries"]:
+@@ -249,13 +273,39 @@ class BaseReport:
+                         _report_unserialization_failure(entry_type, cls, reportdict)
+                     unserialized_entries.append(reprentry)
+                 reprtraceback["reprentries"] = unserialized_entries
++                return ReprTraceback(**reprtraceback)
++
++            def _unserialize_reprcrash(reprcrash):
++                if reprcrash is None:
++                    return None
++                return ReprFileLocation(**reprcrash)
++
++            if "chain" in reportdict["longrepr"]:
++                chain = []
++                for element in reportdict["longrepr"]["chain"]:
++                    reprtraceback = _unserialize_reprtraceback(element["reprtraceback"])
++                    reprcrash = _unserialize_reprcrash(element.get("reprcrash"))
++                    descr = element.get("descr")
++                    chain.append((reprtraceback, reprcrash, descr))
++
++                exception_info = ExceptionChainRepr(chain)
++                for section in reportdict["longrepr"].get("sections", []):
++                    exception_info.addsection(*section)
++                reportdict["longrepr"] = exception_info
++
++            elif (
++                "reprcrash" in reportdict["longrepr"]
++                and "reprtraceback" in reportdict["longrepr"]
++            ):
++                reprtraceback = reportdict["longrepr"]["reprtraceback"]
++                reprcrash = reportdict["longrepr"]["reprcrash"]
+ 
+                 exception_info = ReprExceptionInfo(
+-                    reprtraceback=ReprTraceback(**reprtraceback),
+-                    reprcrash=ReprFileLocation(**reprcrash),
++                    reprtraceback=_unserialize_reprtraceback(reprtraceback),
++                    reprcrash=_unserialize_reprcrash(reprcrash),
+                 )
+ 
+-                for section in reportdict["longrepr"]["sections"]:
++                for section in reportdict["longrepr"].get("sections", []):
+                     exception_info.addsection(*section)
+                 reportdict["longrepr"] = exception_info
+ 

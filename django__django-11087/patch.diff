@@ -1,0 +1,31 @@
+diff --git a/django/db/models/deletion.py b/django/db/models/deletion.py
+index 3a462f1c4c..987ace6444 100644
+--- a/django/db/models/deletion.py
++++ b/django/db/models/deletion.py
+@@ -185,6 +185,11 @@ class Collector:
+ 
+         If 'keep_parents' is True, data of parent model's will be not deleted.
+         """
++        # If 'objs' is a QuerySet, fetch only what's required for deletion
++        # (the primary key). This avoids selecting large/unneeded columns
++        # during cascade discovery.
++        if hasattr(objs, 'only') and hasattr(objs, '_raw_delete'):
++            objs = objs.only('pk')
+         if self.can_fast_delete(objs):
+             self.fast_deletes.append(objs)
+             return
+@@ -232,9 +237,13 @@ class Collector:
+         """
+         Get a QuerySet of objects related to `objs` via the relation `related`.
+         """
+-        return related.related_model._base_manager.using(self.using).filter(
++        qs = related.related_model._base_manager.using(self.using).filter(
+             **{"%s__in" % related.field.name: objs}
+         )
++        # Deletion only requires primary keys. Avoid selecting all columns
++        # (e.g. large text fields) which can be expensive and may fail to decode
++        # on some database backends.
++        return qs.only('pk')
+ 
+     def instances_with_model(self):
+         for model, instances in self.data.items():

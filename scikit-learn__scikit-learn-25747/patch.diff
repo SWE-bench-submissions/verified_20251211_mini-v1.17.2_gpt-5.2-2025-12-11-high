@@ -1,0 +1,74 @@
+diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py
+index 335773c6a..e22d1ca58 100644
+--- a/sklearn/utils/_set_output.py
++++ b/sklearn/utils/_set_output.py
+@@ -16,12 +16,18 @@ def _wrap_in_pandas_container(
+     """Create a Pandas DataFrame.
+ 
+     If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed
+-    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with
+-    `columns` and `index`.
++    inplace when compatible. If `data_to_wrap` is a ndarray, then a new DataFrame
++    is created with `columns` and, when compatible, `index`.
++
++    Unlike most scikit-learn transformers, some transformers can change the number
++    of rows (e.g. aggregations). In such cases, setting the output index to the
++    original input index is not possible. When the provided `index` length does
++    not match the number of output rows, the output index is left unchanged (for
++    DataFrame/Series) or omitted (for array-like outputs).
+ 
+     Parameters
+     ----------
+-    data_to_wrap : {ndarray, dataframe}
++    data_to_wrap : {ndarray, dataframe, series}
+         Data to be wrapped as pandas dataframe.
+ 
+     columns : callable, ndarray, or None
+@@ -34,7 +40,8 @@ def _wrap_in_pandas_container(
+         `range(n_features)`.
+ 
+     index : array-like, default=None
+-        Index for data.
++        Index for data. Only applied when its length matches the number of output
++        rows.
+ 
+     Returns
+     -------
+@@ -52,13 +59,36 @@ def _wrap_in_pandas_container(
+ 
+     pd = check_pandas_support("Setting output container to 'pandas'")
+ 
++    def _index_is_compatible(index, n_rows):
++        if index is None:
++            return False
++        try:
++            return len(index) == n_rows
++        except Exception:
++            return False
++
++    # Normalize Series to DataFrame to guarantee 2D output for downstream.
++    if isinstance(data_to_wrap, pd.Series):
++        data_to_wrap = data_to_wrap.to_frame()
++
+     if isinstance(data_to_wrap, pd.DataFrame):
+         if columns is not None:
+             data_to_wrap.columns = columns
+-        if index is not None:
++        # Only override the index when the output is row-preserving.
++        if _index_is_compatible(index, data_to_wrap.shape[0]):
+             data_to_wrap.index = index
+         return data_to_wrap
+ 
++    # For array-like outputs, only pass index when compatible to avoid
++    # unexpected reindexing / errors for non row-preserving transforms.
++    if index is not None:
++        try:
++            n_rows = data_to_wrap.shape[0]
++        except Exception:
++            n_rows = None
++        if n_rows is None or not _index_is_compatible(index, n_rows):
++            index = None
++
+     return pd.DataFrame(data_to_wrap, index=index, columns=columns)
+ 
+ 

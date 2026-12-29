@@ -1,0 +1,81 @@
+diff --git a/django/utils/autoreload.py b/django/utils/autoreload.py
+index b8efb9f881..1fd550924d 100644
+--- a/django/utils/autoreload.py
++++ b/django/utils/autoreload.py
+@@ -216,16 +216,60 @@ def get_child_arguments():
+     executable is reported to not have the .exe extension which can cause bugs
+     on reloading.
+     """
+-    import django.__main__
+-    django_main_path = Path(django.__main__.__file__)
++    import __main__
++
+     py_script = Path(sys.argv[0])
+ 
+     args = [sys.executable] + ['-W%s' % o for o in sys.warnoptions]
+-    if py_script == django_main_path:
+-        # The server was started with `python -m django runserver`.
++
++    # If Python was launched with -m, __main__.__spec__ is set (see
++    # https://docs.python.org/reference/import.html#main-spec). Use this
++    # documented API to restart the child process with the same -m invocation,
++    # rather than relying on __file__ or comparing against django.__main__.
++    main_spec = getattr(__main__, '__spec__', None)
++    if main_spec is not None:
++        spec_name = getattr(main_spec, 'name', None)
++        spec_parent = getattr(main_spec, 'parent', None)
++        argv0_exists = py_script.exists()
++
++        # python -m pkg -> __main__.__spec__.name == "pkg.__main__" and
++        # __main__.__spec__.parent == "pkg"
++        #
++        # Only use __spec__ when it appears to match sys.argv[0] (or when
++        # sys.argv[0] doesn't exist), to avoid being confused by environments
++        # that monkeypatch sys.argv (e.g. some test runners).
++        if spec_parent and spec_name == f'{spec_parent}.__main__':
++            pkg_parts = tuple(spec_parent.split('.'))
++            if (not argv0_exists) or (
++                py_script.name == '__main__.py'
++                and py_script.parent.parts[-len(pkg_parts):] == pkg_parts
++            ):
++                args += ['-m', spec_parent]
++                args += sys.argv[1:]
++                return args
++
++        # python -m pkg.module -> __main__.__spec__.name == "pkg.module"
++        if spec_name and spec_name != '__main__':
++            mod_parts = tuple(spec_name.split('.'))
++            mod_name = mod_parts[-1]
++            mod_pkg_parts = mod_parts[:-1]
++            matches_argv0 = (
++                py_script.name == f'{mod_name}.py'
++                and (not mod_pkg_parts or py_script.parent.parts[-len(mod_pkg_parts):] == mod_pkg_parts)
++            )
++            if (not argv0_exists) or matches_argv0:
++                args += ['-m', spec_name]
++                args += sys.argv[1:]
++                return args
++
++    # Backward compatible fallback for `python -m django ...` in environments
++    # where __main__.__spec__ isn't set (e.g. some test runners).
++    if py_script.name == '__main__.py' and py_script.parent.name == 'django':
+         args += ['-m', 'django']
+         args += sys.argv[1:]
+-    elif not py_script.exists():
++        return args
++
++    if not py_script.exists():
+         # sys.argv[0] may not exist for several reasons on Windows.
+         # It may exist with a .exe extension or have a -script.py suffix.
+         exe_entrypoint = py_script.with_suffix('.exe')
+@@ -241,8 +285,8 @@ def get_child_arguments():
+             # args parameter accepts path-like on Windows from Python 3.8.
+             return [*args, str(script_entrypoint), *sys.argv[1:]]
+         raise RuntimeError('Script %s does not exist.' % py_script)
+-    else:
+-        args += sys.argv
++
++    args += sys.argv
+     return args
+ 
+ 

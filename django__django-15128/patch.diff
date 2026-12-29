@@ -1,0 +1,96 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index aaf35ee37c..c88bcc3d69 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -839,40 +839,71 @@ class Query(BaseExpression):
+         for alias, cur_refcount in self.alias_refcount.copy().items():
+             unref_amount = cur_refcount - to_counts.get(alias, 0)
+             self.unref_alias(alias, unref_amount)
+-
+     def change_aliases(self, change_map):
+         """
+         Change the aliases in change_map (which maps old-alias -> new-alias),
+         relabelling any references to them in select columns and the where
+         clause.
++
++        change_map may map an alias to an alias name that itself is being
++        relabeled (e.g. {'T4': 'T5', 'T5': 'T6'}). Perform internal relabeling
++        without in-place alias renames to avoid cascading changes.
+         """
+-        assert set(change_map).isdisjoint(change_map.values())
++        if not change_map:
++            return
+ 
+         # 1. Update references in "select" (normal columns plus aliases),
+         # "group by" and "where".
+         self.where.relabel_aliases(change_map)
+         if isinstance(self.group_by, tuple):
+-            self.group_by = tuple([col.relabeled_clone(change_map) for col in self.group_by])
+-        self.select = tuple([col.relabeled_clone(change_map) for col in self.select])
++            self.group_by = tuple(
++                col.relabeled_clone(change_map) for col in self.group_by
++            )
++        self.select = tuple(col.relabeled_clone(change_map) for col in self.select)
+         self.annotations = self.annotations and {
+-            key: col.relabeled_clone(change_map) for key, col in self.annotations.items()
++            key: col.relabeled_clone(change_map)
++            for key, col in self.annotations.items()
+         }
+ 
+-        # 2. Rename the alias in the internal table/alias datastructures.
+-        for old_alias, new_alias in change_map.items():
+-            if old_alias not in self.alias_map:
+-                continue
+-            alias_data = self.alias_map[old_alias].relabeled_clone(change_map)
+-            self.alias_map[new_alias] = alias_data
+-            self.alias_refcount[new_alias] = self.alias_refcount[old_alias]
+-            del self.alias_refcount[old_alias]
+-            del self.alias_map[old_alias]
+-
+-            table_aliases = self.table_map[alias_data.table_name]
+-            for pos, alias in enumerate(table_aliases):
+-                if alias == old_alias:
+-                    table_aliases[pos] = new_alias
+-                    break
++        # 2. Rename the aliases in internal table/alias data structures.
++        #
++        # When change_map contains overlapping keys/values, in-place relabeling
++        # would require carefully ordering operations or using temporary aliases.
++        # Rebuild the structures instead, preserving insertion order.
++        old_alias_map = self.alias_map
++        old_alias_refcount = self.alias_refcount
++        old_table_map = self.table_map
++
++        new_alias_map = {}
++        new_alias_refcount = {}
++        for old_alias, alias_data in old_alias_map.items():
++            new_alias = change_map.get(old_alias, old_alias)
++            if new_alias in new_alias_map:
++                raise AssertionError(
++                    "Query.change_aliases() generated non-unique aliases: "
++                    f"{old_alias!r} -> {new_alias!r}"
++                )
++            new_alias_map[new_alias] = alias_data.relabeled_clone(change_map)
++            new_alias_refcount[new_alias] = old_alias_refcount[old_alias]
++
++        self.alias_map = new_alias_map
++        self.alias_refcount = new_alias_refcount
++        self.table_map = {
++            table_name: [change_map.get(alias, alias) for alias in aliases]
++            for table_name, aliases in old_table_map.items()
++        }
++
++        # Keep used_aliases consistent with the renamed alias set.
++        self.used_aliases = {change_map.get(a, a) for a in self.used_aliases}
++        if hasattr(self, "_lookup_joins"):
++            self._lookup_joins = {change_map.get(a, a) for a in self._lookup_joins}
++
++        # Relabel cached base table alias (cached_property) if it was computed.
++        try:
++            del self.base_table
++        except AttributeError:
++            pass
++
+         self.external_aliases = {
+             # Table is aliased or it's being changed and thus is aliased.
+             change_map.get(alias, alias): (aliased or alias in change_map)

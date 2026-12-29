@@ -1,0 +1,81 @@
+diff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py
+index 880a2cc17b..4fc37ace4a 100644
+--- a/django/contrib/admin/options.py
++++ b/django/contrib/admin/options.py
+@@ -2111,31 +2111,61 @@ class InlineModelAdmin(BaseModelAdmin):
+             queryset = queryset.none()
+         return queryset
+ 
++    def _has_parent_object_permission(self, request, obj=None, action='change'):
++        """Check permissions on the parent object for auto-created M2M inlines.
++
++        Auto-created intermediary models for ManyToManyFields don't have their own
++        permissions. Editing the relation should be controlled by permissions on
++        the parent model being edited.
++        """
++        parent_admin = self.admin_site._registry.get(self.parent_model)
++        if parent_admin is not None:
++            if action == 'add':
++                return parent_admin.has_add_permission(request)
++            if action == 'change':
++                return parent_admin.has_change_permission(request, obj=obj)
++        parent_opts = self.parent_model._meta
++        codename = get_permission_codename(action, parent_opts)
++        return request.user.has_perm('%s.%s' % (parent_opts.app_label, codename))
++
+     def has_add_permission(self, request, obj):
+         if self.opts.auto_created:
+-            # We're checking the rights to an auto-created intermediate model,
+-            # which doesn't have its own individual permissions. The user needs
+-            # to have the view permission for the related model in order to
+-            # be able to do anything with the intermediate model.
+-            return self.has_view_permission(request, obj)
++            # Auto-created intermediate model. Adding rows edits the parent
++            # object (the relationship), so require permission to add/change the
++            # parent object, plus view permission on the related model.
++            parent_obj_adding = (
++                obj is None or (
++                    getattr(obj, '_state', None) is not None and obj._state.adding
++                )
++            )
++            if parent_obj_adding:
++                parent_allowed = self._has_parent_object_permission(request, action='add')
++            else:
++                parent_allowed = self._has_parent_object_permission(request, obj=obj, action='change')
++            return parent_allowed and self.has_view_permission(request, obj)
+         return super().has_add_permission(request)
+ 
+     def has_change_permission(self, request, obj=None):
+         if self.opts.auto_created:
+-            # We're checking the rights to an auto-created intermediate model,
+-            # which doesn't have its own individual permissions. The user needs
+-            # to have the view permission for the related model in order to
+-            # be able to do anything with the intermediate model.
+-            return self.has_view_permission(request, obj)
++            # Auto-created intermediate model. Changing rows edits the parent
++            # object (the relationship), so require permission to change the
++            # parent object, plus view permission on the related model.
++            return (
++                self._has_parent_object_permission(request, obj=obj, action='change') and
++                self.has_view_permission(request, obj)
++            )
+         return super().has_change_permission(request)
+ 
+     def has_delete_permission(self, request, obj=None):
+         if self.opts.auto_created:
+-            # We're checking the rights to an auto-created intermediate model,
+-            # which doesn't have its own individual permissions. The user needs
+-            # to have the view permission for the related model in order to
+-            # be able to do anything with the intermediate model.
+-            return self.has_view_permission(request, obj)
++            # Auto-created intermediate model. Deleting rows edits the parent
++            # object (removing the relationship), so require permission to
++            # change the parent object, plus view permission on the related
++            # model.
++            return (
++                self._has_parent_object_permission(request, obj=obj, action='change') and
++                self.has_view_permission(request, obj)
++            )
+         return super().has_delete_permission(request, obj)
+ 
+     def has_view_permission(self, request, obj=None):

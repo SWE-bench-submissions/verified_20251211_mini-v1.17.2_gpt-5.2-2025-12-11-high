@@ -1,0 +1,87 @@
+diff --git a/lib/matplotlib/offsetbox.py b/lib/matplotlib/offsetbox.py
+index 1dee8a23d9..4edf58ff4c 100644
+--- a/lib/matplotlib/offsetbox.py
++++ b/lib/matplotlib/offsetbox.py
+@@ -1505,8 +1505,9 @@ class DraggableBase:
+         if not ref_artist.pickable():
+             ref_artist.set_picker(True)
+         self.got_artist = False
++        self._use_blit_requested = use_blit
+         self.canvas = self.ref_artist.figure.canvas
+-        self._use_blit = use_blit and self.canvas.supports_blit
++        self._use_blit = self._use_blit_requested and self.canvas.supports_blit
+         self.cids = [
+             self.canvas.callbacks._connect_picklable(
+                 'pick_event', self.on_pick),
+@@ -1514,7 +1515,38 @@ class DraggableBase:
+                 'button_release_event', self.on_release),
+         ]
+ 
++    def __getstate__(self):
++        state = self.__dict__.copy()
++        # The canvas may be a GUI canvas (e.g. QtAgg), which is not picklable.
++        state['canvas'] = None
++        # Transient interaction state / renderer-dependent caches.
++        state['got_artist'] = False
++        state.pop('background', None)
++        state.pop('_c1', None)
++        state.pop('mouse_x', None)
++        state.pop('mouse_y', None)
++        return state
++
++    def __setstate__(self, state):
++        self.__dict__.update(state)
++        # Backward-compat: older pickles don't have _use_blit_requested.
++        if not hasattr(self, '_use_blit_requested'):
++            self._use_blit_requested = getattr(self, '_use_blit', False)
++        self.got_artist = False
++        self._update_canvas()
++
++    def _update_canvas(self):
++        """Refresh the cached canvas reference (e.g. after backend changes)."""
++        fig = getattr(self.ref_artist, 'figure', None)
++        canvas = getattr(fig, 'canvas', None) if fig is not None else None
++        if canvas is not None:
++            self.canvas = canvas
++            self._use_blit = self._use_blit_requested and canvas.supports_blit
++        else:
++            self._use_blit = False
++
+     def on_motion(self, evt):
++        self._update_canvas()
+         if self._check_still_parented() and self.got_artist:
+             dx = evt.x - self.mouse_x
+             dy = evt.y - self.mouse_y
+@@ -1528,6 +1560,7 @@ class DraggableBase:
+                 self.canvas.draw()
+ 
+     def on_pick(self, evt):
++        self._update_canvas()
+         if self._check_still_parented() and evt.artist == self.ref_artist:
+             self.mouse_x = evt.mouseevent.x
+             self.mouse_y = evt.mouseevent.y
+@@ -1540,11 +1573,12 @@ class DraggableBase:
+                 self.ref_artist.draw(
+                     self.ref_artist.figure._get_renderer())
+                 self.canvas.blit()
+-            self._c1 = self.canvas.callbacks._connect_picklable(
++            self._c1 = self.canvas.callbacks.connect(
+                 "motion_notify_event", self.on_motion)
+             self.save_offset()
+ 
+     def on_release(self, event):
++        self._update_canvas()
+         if self._check_still_parented() and self.got_artist:
+             self.finalize_offset()
+             self.got_artist = False
+@@ -1562,6 +1596,10 @@ class DraggableBase:
+ 
+     def disconnect(self):
+         """Disconnect the callbacks."""
++        if getattr(self.ref_artist, 'figure', None) is not None:
++            self._update_canvas()
++        if self.canvas is None:
++            return
+         for cid in self.cids:
+             self.canvas.mpl_disconnect(cid)
+         try:

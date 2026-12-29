@@ -1,0 +1,89 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index ddfd2b365..2dbaf9243 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -597,12 +597,39 @@ class Documenter:
+         if self.analyzer:
+             attr_docs = self.analyzer.find_attr_docs()
+             if self.objpath:
+-                key = ('.'.join(self.objpath[:-1]), self.objpath[-1])
+-                if key in attr_docs:
++                attrname = self.objpath[-1]
++                key = ('.'.join(self.objpath[:-1]), attrname)
++                doc = attr_docs.get(key)
++
++                if (doc is None and inspect.isclass(self.parent) and
++                        attrname not in self.parent.__dict__ and
++                        attrname not in self.get_attr(self.parent, '__annotations__', {})):
++                    # Attribute doc-comments are keyed by (class_qualname, attrname).
++                    # If the attribute is inherited, it won't be found under the
++                    # derived class namespace.
++                    for cls in inspect.getmro(self.parent):
++                        try:
++                            module = safe_getattr(cls, '__module__')
++                            qualname = safe_getattr(cls, '__qualname__')
++                            if not module or not qualname:
++                                continue
++
++                            analyzer = ModuleAnalyzer.for_module(module)
++                            base_attr_docs = analyzer.find_attr_docs()
++                            base_key = (qualname, attrname)
++                            if base_key in base_attr_docs:
++                                doc = base_attr_docs[base_key]
++                                # Track dependency to rebuild when base class changes
++                                self.directive.filename_set.add(analyzer.srcname)
++                                break
++                        except (AttributeError, PycodeError):
++                            pass
++
++                if doc is not None:
+                     no_docstring = True
+                     # make a copy of docstring for attributes to avoid cache
+                     # the change of autodoc-process-docstring event.
+-                    docstrings = [list(attr_docs[key])]
++                    docstrings = [list(doc)]
+ 
+                     for i, line in enumerate(self.process_doc(docstrings)):
+                         self.add_line(line, sourcename, i)
+@@ -689,6 +716,27 @@ class Documenter:
+         else:
+             attr_docs = {}
+ 
++        # Precompute possible (namespace, membername) lookups for attribute doc-comments.
++        # Doc-comments are stored under the defining class' qualname, so inherited
++        # documented attributes need to be searched in base classes too.
++        attr_docs_by_namespace = []  # type: List[Tuple[str, Dict[Tuple[str, str], List[str]]]]
++        attr_docs_by_namespace.append((namespace, attr_docs))
++        if inspect.isclass(self.object) and (self.options.inherited_members or want_all):
++            for cls in inspect.getmro(self.object):
++                try:
++                    module = safe_getattr(cls, '__module__')
++                    qualname = safe_getattr(cls, '__qualname__')
++                    if not module or not qualname:
++                        continue
++
++                    analyzer = ModuleAnalyzer.for_module(module)
++                    base_attr_docs = analyzer.find_attr_docs()
++                    attr_docs_by_namespace.append((qualname, base_attr_docs))
++                    # Track dependency to rebuild when base class changes
++                    self.directive.filename_set.add(analyzer.srcname)
++                except (AttributeError, PycodeError):
++                    pass
++
+         # process members and determine which to skip
+         for obj in members:
+             membername, member = obj
+@@ -746,7 +794,12 @@ class Documenter:
+                         keep = has_doc or self.options.undoc_members
+                 else:
+                     keep = False
+-            elif (namespace, membername) in attr_docs:
++            elif ((namespace, membername) in attr_docs or
++                  (inspect.isclass(self.object) and
++                   membername not in self.object.__dict__ and
++                   membername not in self.get_attr(self.object, '__annotations__', {}) and
++                   any((ns, membername) in docs
++                       for (ns, docs) in attr_docs_by_namespace[1:]))):
+                 if want_all and isprivate:
+                     if self.options.private_members is None:
+                         keep = False

@@ -1,0 +1,206 @@
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index 8253b2f682..01a553597a 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -1476,11 +1476,49 @@ def _print_Adjoint(self, expr):
+         else:
+             return r"%s^\dagger" % self._print(mat)
+ 
++
+     def _print_MatAdd(self, expr):
+-        terms = list(expr.args)
+-        tex = " + ".join(map(self._print, terms))
++        # Like Add, but for matrix expressions: print subtraction with '-' and
++        # avoid showing explicit (-1) coefficients coming from MatMul.
++        pos = []
++        neg = []
++
++        for term in expr.args:
++            coeff, mmul = term.as_coeff_mmul()
++            coeff = S(coeff)
++
++            matrices = mmul.args
++            mat = matrices[0] if len(matrices) == 1 else mmul
++
++            isneg = _coeff_isneg(coeff)
++            if isneg:
++                coeff = -coeff
++
++            term_pos = mat if coeff == S.One else coeff*mat
++            entry = (default_sort_key(mat), term_pos)
++            (neg if isneg else pos).append(entry)
++
++        ordered = [(False, t) for _, t in sorted(pos, key=lambda x: x[0])]
++        ordered += [(True, t) for _, t in sorted(neg, key=lambda x: x[0])]
++
++        def minus_op(term_tex, first):
++            # Keep '-2 A' style (no space after '-') when term starts with a digit.
++            if term_tex and term_tex[0].isdigit():
++                return ('-' if first else ' -') + term_tex
++            # Otherwise use '- x' / ' - x' style.
++            return ('- ' if first else ' - ') + term_tex
++
++        tex = ""
++        for i, (isneg, term_pos) in enumerate(ordered):
++            term_tex = self._print(term_pos)
++            if i == 0:
++                tex = minus_op(term_tex, True) if isneg else term_tex
++            else:
++                tex += minus_op(term_tex, False) if isneg else (" + " + term_tex)
++
+         return tex
+ 
++
+     def _print_MatMul(self, expr):
+         from sympy import Add, MatAdd, HadamardProduct
+ 
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index db24f4c612..57b0b39a18 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -818,8 +818,56 @@ def _print_BlockMatrix(self, B):
+             return self._print(B.blocks[0, 0])
+         return self._print(B.blocks)
+ 
++
+     def _print_MatAdd(self, expr):
+-        return self._print_seq(expr.args, None, None, ' + ')
++        # Like Add, but for matrix expressions: print subtraction with '-' and
++        # avoid showing explicit (-1) coefficients coming from MatMul.
++        pos = []
++        neg = []
++
++        for term in expr.args:
++            coeff, mmul = term.as_coeff_mmul()
++            coeff = S(coeff)
++
++            matrices = mmul.args
++            mat = matrices[0] if len(matrices) == 1 else mmul
++
++            isneg = _coeff_isneg(coeff)
++            if isneg:
++                coeff = -coeff
++
++            term_pos = mat if coeff == S.One else coeff*mat
++            entry = (default_sort_key(mat), term_pos)
++            (neg if isneg else pos).append(entry)
++
++        ordered = [(False, t) for _, t in sorted(pos, key=lambda x: x[0])]
++        ordered += [(True, t) for _, t in sorted(neg, key=lambda x: x[0])]
++
++        def pretty_negative(pform, index):
++            # Prepend a minus sign to a pretty form.
++            if index == 0:
++                pform_neg = '- ' if pform.height() > 1 else '-'
++            else:
++                pform_neg = ' - '
++
++            if (pform.binding > prettyForm.NEG
++                or pform.binding == prettyForm.ADD):
++                p = stringPict(*pform.parens())
++            else:
++                p = pform
++            p = stringPict.next(pform_neg, p)
++            # Lower binding to NEG to avoid printing as a + (-b).
++            return prettyForm(binding=prettyForm.NEG, *p)
++
++        pforms = []
++        for i, (isneg, term_pos) in enumerate(ordered):
++            p = self._print(term_pos)
++            if isneg:
++                p = pretty_negative(p, i)
++            pforms.append(p)
++
++        return prettyForm.__add__(*pforms)
++
+ 
+     def _print_MatMul(self, expr):
+         args = list(expr.args)
+diff --git a/sympy/printing/str.py b/sympy/printing/str.py
+index 0baefe0f7f..50081d3a18 100644
+--- a/sympy/printing/str.py
++++ b/sympy/printing/str.py
+@@ -5,6 +5,8 @@
+ from __future__ import print_function, division
+ 
+ from sympy.core import S, Rational, Pow, Basic, Mul
++from sympy.core.sympify import sympify
++from sympy.core.function import _coeff_isneg
+ from sympy.core.mul import _keep_coeff
+ from .printer import Printer
+ from sympy.printing.precedence import precedence, PRECEDENCE
+@@ -303,17 +305,70 @@ def _print_Mul(self, expr):
+         else:
+             return sign + '*'.join(a_str) + "/(%s)" % '*'.join(b_str)
+ 
++
+     def _print_MatMul(self, expr):
+-        return '*'.join([self.parenthesize(arg, precedence(expr))
+-            for arg in expr.args])
++        # Print leading negative scalar coefficients as a leading '-' rather
++        # than '(-1)*...'.
++        prec = precedence(expr)
++
++        coeff, matrices = expr.as_coeff_matrices()
++        coeff = sympify(coeff)
++
++        sign = ""
++        if _coeff_isneg(coeff):
++            sign = "-"
++            coeff = -coeff
++
++        args = []
++        if coeff != S.One:
++            # Split coefficient into factors to avoid parenthesizing a Mul
++            args.extend(Mul.make_args(coeff))
++        args.extend(matrices)
++
++        return sign + '*'.join([self.parenthesize(arg, prec) for arg in args])
++
+ 
+     def _print_HadamardProduct(self, expr):
+         return '.*'.join([self.parenthesize(arg, precedence(expr))
+             for arg in expr.args])
+ 
++
+     def _print_MatAdd(self, expr):
+-        return ' + '.join([self.parenthesize(arg, precedence(expr))
+-            for arg in expr.args])
++        # MatAdd stores subtraction as addition with negative scalar
++        # coefficients (e.g. A - B -> (-1)*B + A). Print it using '-' signs.
++        PREC = precedence(expr)
++
++        pos = []
++        neg = []
++        for term in expr.args:
++            coeff, mmul = term.as_coeff_mmul()
++            coeff = sympify(coeff)
++
++            matrices = mmul.args
++            mat = matrices[0] if len(matrices) == 1 else mmul
++
++            isneg = _coeff_isneg(coeff)
++            if isneg:
++                coeff = -coeff
++
++            term_pos = mat if coeff == S.One else coeff*mat
++            entry = (default_sort_key(mat), term_pos)
++            (neg if isneg else pos).append(entry)
++
++        ordered = [(False, t) for _, t in sorted(pos, key=lambda x: x[0])]
++        ordered += [(True, t) for _, t in sorted(neg, key=lambda x: x[0])]
++
++        l = []
++        for isneg, term in ordered:
++            sign = "-" if isneg else "+"
++            t = self.parenthesize(term, PREC)
++            l.extend([sign, t])
++
++        sign = l.pop(0)
++        if sign == '+':
++            sign = ""
++        return sign + ' '.join(l)
++
+ 
+     def _print_NaN(self, expr):
+         return 'nan'

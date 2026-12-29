@@ -1,0 +1,64 @@
+diff --git a/django/urls/resolvers.py b/django/urls/resolvers.py
+index 9b00e24509..8dc1b46004 100644
+--- a/django/urls/resolvers.py
++++ b/django/urls/resolvers.py
+@@ -37,6 +37,8 @@ class ResolverMatch:
+         self.url_name = url_name
+         self.route = route
+         self.tried = tried
++        self._partial_args = ()
++        self._partial_kwargs = {}
+ 
+         # If a URLRegexResolver doesn't have a namespace or app_name, it passes
+         # in an empty value.
+@@ -45,12 +47,31 @@ class ResolverMatch:
+         self.namespaces = [x for x in namespaces if x] if namespaces else []
+         self.namespace = ':'.join(self.namespaces)
+ 
+-        if not hasattr(func, '__name__'):
++        func_path = func
++        if isinstance(func_path, functools.partial):
++            partials = []
++            while isinstance(func_path, functools.partial):
++                partials.append(func_path)
++                func_path = func_path.func
++
++            # Combine nested partial() objects into one set of pre-bound arguments.
++            # Innermost partial args/kwargs come first and can be overridden by
++            # outermost partials (and, later, by URL-resolved kwargs).
++            partial_args = []
++            partial_kwargs = {}
++            for partial in reversed(partials):
++                partial_args.extend(partial.args)
++                if partial.keywords:
++                    partial_kwargs.update(partial.keywords)
++            self._partial_args = tuple(partial_args)
++            self._partial_kwargs = partial_kwargs
++
++        if not hasattr(func_path, '__name__'):
+             # A class-based view
+-            self._func_path = func.__class__.__module__ + '.' + func.__class__.__name__
++            self._func_path = func_path.__class__.__module__ + '.' + func_path.__class__.__name__
+         else:
+             # A function-based view
+-            self._func_path = func.__module__ + '.' + func.__name__
++            self._func_path = func_path.__module__ + '.' + func_path.__name__
+ 
+         view_path = url_name or self._func_path
+         self.view_name = ':'.join(self.namespaces + [view_path])
+@@ -59,8 +80,14 @@ class ResolverMatch:
+         return (self.func, self.args, self.kwargs)[index]
+ 
+     def __repr__(self):
++        args = self.args
++        kwargs = self.kwargs
++        if self._partial_args or self._partial_kwargs:
++            args = self._partial_args + args
++            if self._partial_kwargs:
++                kwargs = {**self._partial_kwargs, **kwargs}
+         return "ResolverMatch(func=%s, args=%s, kwargs=%s, url_name=%s, app_names=%s, namespaces=%s, route=%s)" % (
+-            self._func_path, self.args, self.kwargs, self.url_name,
++            self._func_path, args, kwargs, self.url_name,
+             self.app_names, self.namespaces, self.route,
+         )
+ 

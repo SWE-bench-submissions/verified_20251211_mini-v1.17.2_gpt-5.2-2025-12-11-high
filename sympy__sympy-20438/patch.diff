@@ -1,0 +1,85 @@
+diff --git a/sympy/core/relational.py b/sympy/core/relational.py
+index e2e0b7fbcc..e2db73e81f 100644
+--- a/sympy/core/relational.py
++++ b/sympy/core/relational.py
+@@ -311,7 +311,7 @@ def _eval_simplify(self, **kwargs):
+             v = None
+             if dif.is_comparable:
+                 v = dif.n(2)
+-            elif dif.equals(0):  # XXX this is expensive
++            elif getattr(dif, 'equals', None) and dif.equals(0):  # XXX this is expensive
+                 v = S.Zero
+             if v is not None:
+                 r = r.func._eval_relation(v, S.Zero)
+diff --git a/sympy/sets/handlers/issubset.py b/sympy/sets/handlers/issubset.py
+index fdca06025a..1b09802b4f 100644
+--- a/sympy/sets/handlers/issubset.py
++++ b/sympy/sets/handlers/issubset.py
+@@ -1,7 +1,7 @@
+ from sympy import S, Symbol
+ from sympy.core.logic import fuzzy_and, fuzzy_bool, fuzzy_not, fuzzy_or
+ from sympy.core.relational import Eq
+-from sympy.sets.sets import FiniteSet, Interval, Set, Union
++from sympy.sets.sets import FiniteSet, Interval, ProductSet, Set, Union
+ from sympy.sets.fancysets import Complexes, Reals, Range, Rationals
+ from sympy.multipledispatch import dispatch
+ 
+@@ -31,6 +31,19 @@ def is_subset_sets(a_interval, b_fs): # noqa:F811
+     if fuzzy_not(a_interval.measure.is_zero):
+         return False
+ 
++@dispatch(ProductSet, FiniteSet)  # type: ignore # noqa:F811
++def is_subset_sets(a_ps, b_fs): # noqa:F811
++    if a_ps.is_finite_set is not True:
++        return None
++    if a_ps.is_iterable is False:
++        return None
++    try:
++        if len(a_ps) > len(b_fs):
++            return False
++    except TypeError:
++        pass
++    return fuzzy_and(b_fs.contains(x) for x in a_ps)
++
+ @dispatch(Interval, Union)  # type: ignore # noqa:F811
+ def is_subset_sets(a_interval, b_u): # noqa:F811
+     if all(isinstance(s, (Interval, FiniteSet)) for s in b_u.args):
+diff --git a/sympy/sets/sets.py b/sympy/sets/sets.py
+index 3c4aa86e36..27a9990240 100644
+--- a/sympy/sets/sets.py
++++ b/sympy/sets/sets.py
+@@ -395,6 +395,34 @@ def is_subset(self, other):
+         if self.intersect(other) == self:
+             return True
+ 
++    def _eval_Eq(self, other):
++        if not isinstance(other, Set):
++            return false
++
++        # Avoid potentially expensive subset checks for non-finite sets.
++        # Equality between sets can be decided by mutual subset checks, but
++        # here we only attempt that when both sets are definitely finite.
++        a_fin = self.is_finite_set
++        b_fin = other.is_finite_set
++
++        if a_fin is True and b_fin is False:
++            return false
++        if a_fin is False and b_fin is True:
++            return false
++
++        if a_fin is not True or b_fin is not True:
++            return None
++
++        a = self.is_subset(other)
++        if a is False:
++            return false
++        b = other.is_subset(self)
++        if b is False:
++            return false
++        if a is True and b is True:
++            return true
++        return None
++
+     def _eval_is_subset(self, other):
+         '''Returns a fuzzy bool for whether self is a subset of other.'''
+         return None

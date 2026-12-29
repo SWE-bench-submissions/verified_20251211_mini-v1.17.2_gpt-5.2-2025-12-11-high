@@ -1,0 +1,65 @@
+diff --git a/lib/matplotlib/image.py b/lib/matplotlib/image.py
+index 95bb42d75c..c4cb2028ee 100644
+--- a/lib/matplotlib/image.py
++++ b/lib/matplotlib/image.py
+@@ -410,6 +410,13 @@ class _ImageBase(martist.Artist, cm.ScalarMappable):
+                 if a_min is np.ma.masked:
+                     # all masked, so values don't matter
+                     a_min, a_max = np.int32(0), np.int32(1)
++
++                else:
++                    # `A.min()`/`A.max()` may return ndarray-subclass scalars
++                    # (e.g. QuantityND) that do not implement all ufuncs needed
++                    # later (comparisons, etc.).  Coerce to plain scalars.
++                    a_min = np.asarray(a_min).item()
++                    a_max = np.asarray(a_max).item()
+                 if inp_dtype.kind == 'f':
+                     scaled_dtype = np.dtype(
+                         np.float64 if A.dtype.itemsize > 4 else np.float32)
+@@ -419,7 +426,7 @@ class _ImageBase(martist.Artist, cm.ScalarMappable):
+                             f"{scaled_dtype} for imshow")
+                 else:
+                     # probably an integer of some type.
+-                    da = a_max.astype(np.float64) - a_min.astype(np.float64)
++                    da = np.array(a_max, dtype=np.float64).item() - np.array(a_min, dtype=np.float64).item()
+                     # give more breathing room if a big dynamic range
+                     scaled_dtype = np.float64 if da > 1e8 else np.float32
+ 
+@@ -452,7 +459,16 @@ class _ImageBase(martist.Artist, cm.ScalarMappable):
+                 else:
+                     a_max = np.float64(newmax)
+                 if newmax is not None or newmin is not None:
+-                    np.clip(A_scaled, newmin, newmax, out=A_scaled)
++                    # NumPy deprecates using NaN to mean "no bound" in np.clip.
++                    # Treat non-finite bounds as missing.
++                    if newmin is not None and not np.isfinite(newmin):
++                        newmin = None
++                    if newmax is not None and not np.isfinite(newmax):
++                        newmax = None
++                    np.clip(A_scaled,
++                            -np.inf if newmin is None else newmin,
++                            np.inf if newmax is None else newmax,
++                            out=A_scaled)
+ 
+                 # used to rescale the raw data to [offset, 1-offset]
+                 # so that the resampling code will run cleanly.  Using
+@@ -478,8 +494,8 @@ class _ImageBase(martist.Artist, cm.ScalarMappable):
+                 vrange -= a_min
+                 # a_min and a_max might be ndarray subclasses so use
+                 # item to avoid errors
+-                a_min = a_min.astype(scaled_dtype).item()
+-                a_max = a_max.astype(scaled_dtype).item()
++                a_min = np.array(a_min).astype(scaled_dtype).item()
++                a_max = np.array(a_max).astype(scaled_dtype).item()
+ 
+                 if a_min != a_max:
+                     A_scaled /= ((a_max - a_min) / frac)
+@@ -533,7 +549,7 @@ class _ImageBase(martist.Artist, cm.ScalarMappable):
+                 # that may have moved input values in/out of range
+                 s_vmin, s_vmax = vrange
+                 if isinstance(self.norm, mcolors.LogNorm):
+-                    if s_vmin < 0:
++                    if s_vmin <= 0:
+                         s_vmin = max(s_vmin, np.finfo(scaled_dtype).eps)
+                 with cbook._setattr_cm(self.norm,
+                                        vmin=s_vmin,

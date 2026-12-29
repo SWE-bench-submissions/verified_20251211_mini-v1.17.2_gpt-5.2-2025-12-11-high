@@ -1,0 +1,209 @@
+diff --git a/astropy/coordinates/builtin_frames/__init__.py b/astropy/coordinates/builtin_frames/__init__.py
+index 6fd688c285..17b524478e 100644
+--- a/astropy/coordinates/builtin_frames/__init__.py
++++ b/astropy/coordinates/builtin_frames/__init__.py
+@@ -48,6 +48,7 @@ from . import supergalactic_transforms
+ from . import icrs_cirs_transforms
+ from . import cirs_observed_transforms
+ from . import icrs_observed_transforms
++from . import itrs_observed_transforms
+ from . import intermediate_rotation_transforms
+ from . import ecliptic_transforms
+ 
+diff --git a/astropy/coordinates/builtin_frames/itrs_observed_transforms.py b/astropy/coordinates/builtin_frames/itrs_observed_transforms.py
+new file mode 100644
+index 0000000000..0ab4e26ab6
+--- /dev/null
++++ b/astropy/coordinates/builtin_frames/itrs_observed_transforms.py
+@@ -0,0 +1,166 @@
++# Licensed under a 3-clause BSD style license - see LICENSE.rst
++"""
++Direct transformations between ITRS and "observed" frames (AltAz, HADec).
++
++Unlike the default routes that go through intermediate inertial frames, these
++transforms can stay within the ITRS, which makes them appropriate for nearby
++objects whose coordinates are naturally tied to the rotating Earth (e.g.,
++satellites, aircraft, or terrestrial landmarks).
++
++The direct transforms work by:
++1) forming the topocentric ITRS vector by subtracting the observer's ITRS
++   position (if a distance is present), and
++2) rotating into the local observed frame using the observer's geodetic
++   longitude/latitude (AltAz) or longitude (HADec).
++
++For distant objects, an ITRS position is generally not tied to the Earth and
++instead represents an inertial object expressed in Earth-fixed axes at a given
++time. In that case, the astrometric route (via CIRS) is more appropriate
++(includes diurnal aberration, etc.). To preserve that behavior, these transforms
++fall back to the CIRS-based conversion when the distance is sufficiently large.
++
++Notes
++-----
++* Atmospheric refraction is not applied in the direct ITRS-only route here; for
++  refraction-aware apparent positions, transform via CIRS/ICRS into AltAz/HADec
++  with non-zero pressure.
++"""
++
++import numpy as np
++
++from astropy import units as u
++from astropy.coordinates.baseframe import frame_transform_graph
++from astropy.coordinates.matrix_utilities import matrix_transpose
++from astropy.coordinates.representation import UnitSphericalRepresentation
++from astropy.coordinates.transformations import FunctionTransformWithFiniteDifference
++
++from .altaz import AltAz
++from .hadec import HADec
++from .itrs import ITRS
++
++# Roughly: everything inside this distance is treated as "near-Earth" and uses the
++# direct topocentric ITRS-only conversion. Beyond it, we fall back to the CIRS route.
++_NEAR_EARTH_DISTANCE_LIMIT = 100_000 * u.km
++
++
++def _cartesian_norm(cart):
++    return np.sqrt(cart.x * cart.x + cart.y * cart.y + cart.z * cart.z)
++
++
++def itrs_to_observed_mat(observed_frame):
++    """
++    Rotation matrix that converts a Cartesian vector in ITRS (ECEF) into the
++    Cartesian axes of the observed frame.
++
++    For AltAz, axes are (North, East, Up), which is left-handed and matches the
++    azimuth convention (East of North).
++
++    For HADec, axes are aligned such that +HA is to the West.
++    """
++    lon, lat, _height = observed_frame.location.to_geodetic("WGS84")
++    elong = lon.to_value(u.radian)
++
++    if isinstance(observed_frame, AltAz):
++        elat = lat.to_value(u.radian)
++
++        slon = np.sin(elong)
++        clon = np.cos(elong)
++        slat = np.sin(elat)
++        clat = np.cos(elat)
++
++        bshape = np.broadcast(elong, elat).shape
++        mat = np.zeros(bshape + (3, 3), dtype=float)
++
++        # ECEF -> (North, East, Up)
++        mat[..., 0, 0] = -slat * clon
++        mat[..., 0, 1] = -slat * slon
++        mat[..., 0, 2] = clat
++
++        mat[..., 1, 0] = -slon
++        mat[..., 1, 1] = clon
++        mat[..., 1, 2] = 0.0
++
++        mat[..., 2, 0] = clat * clon
++        mat[..., 2, 1] = clat * slon
++        mat[..., 2, 2] = slat
++
++    else:
++        # HADec: rotate to local meridian by longitude, with +HA to the West.
++        slon = np.sin(elong)
++        clon = np.cos(elong)
++
++        bshape = np.broadcast(elong).shape
++        mat = np.zeros(bshape + (3, 3), dtype=float)
++
++        mat[..., 0, 0] = clon
++        mat[..., 0, 1] = slon
++        mat[..., 0, 2] = 0.0
++
++        mat[..., 1, 0] = slon
++        mat[..., 1, 1] = -clon
++        mat[..., 1, 2] = 0.0
++
++        mat[..., 2, 0] = 0.0
++        mat[..., 2, 1] = 0.0
++        mat[..., 2, 2] = 1.0
++
++    return mat
++
++
++@frame_transform_graph.transform(FunctionTransformWithFiniteDifference, ITRS, AltAz)
++@frame_transform_graph.transform(FunctionTransformWithFiniteDifference, ITRS, HADec)
++def itrs_to_observed(itrs_coo, observed_frame):
++    # If the input is unit-spherical/dimensionless, interpret it as a direction
++    # vector and skip the topocentric translation.
++    is_unitspherical = (
++        isinstance(itrs_coo.data, UnitSphericalRepresentation)
++        or itrs_coo.cartesian.x.unit == u.one
++    )
++
++    # For distant objects, preserve the previous astrometric behavior by routing
++    # through CIRS.
++    if not is_unitspherical:
++        r = _cartesian_norm(itrs_coo.cartesian)
++        if r.max() > _NEAR_EARTH_DISTANCE_LIMIT:
++            from .cirs import CIRS
++            return itrs_coo.transform_to(CIRS(obstime=itrs_coo.obstime)).transform_to(observed_frame)
++
++    # Direct, ITRS-only topocentric conversion.
++    if is_unitspherical:
++        topocentric_itrs = itrs_coo.cartesian
++    else:
++        obs_itrs = observed_frame.location.get_itrs(obstime=observed_frame.obstime).cartesian
++        topocentric_itrs = itrs_coo.cartesian - obs_itrs
++
++    rep = topocentric_itrs.transform(itrs_to_observed_mat(observed_frame))
++    return observed_frame.realize_frame(rep)
++
++
++@frame_transform_graph.transform(FunctionTransformWithFiniteDifference, AltAz, ITRS)
++@frame_transform_graph.transform(FunctionTransformWithFiniteDifference, HADec, ITRS)
++def observed_to_itrs(observed_coo, itrs_frame):
++    is_unitspherical = (
++        isinstance(observed_coo.data, UnitSphericalRepresentation)
++        or observed_coo.cartesian.x.unit == u.one
++    )
++
++    # For distant objects with a distance attached, preserve the previous behavior
++    # by routing through CIRS.
++    if (not is_unitspherical) and getattr(observed_coo, "distance", None) is not None:
++        if observed_coo.distance.max() > _NEAR_EARTH_DISTANCE_LIMIT:
++            from .cirs import CIRS
++            return observed_coo.transform_to(
++                CIRS(obstime=observed_coo.obstime, location=observed_coo.location)
++            ).transform_to(itrs_frame)
++
++    topocentric_itrs = observed_coo.cartesian.transform(
++        matrix_transpose(itrs_to_observed_mat(observed_coo))
++    )
++
++    if is_unitspherical:
++        rep = topocentric_itrs
++    else:
++        obs_itrs = observed_coo.location.get_itrs(obstime=itrs_frame.obstime).cartesian
++        rep = topocentric_itrs + obs_itrs
++
++    return itrs_frame.realize_frame(rep)
+diff --git a/astropy/coordinates/builtin_frames/utils.py b/astropy/coordinates/builtin_frames/utils.py
+index 6d2546c718..2e0dea7331 100644
+--- a/astropy/coordinates/builtin_frames/utils.py
++++ b/astropy/coordinates/builtin_frames/utils.py
+@@ -44,7 +44,8 @@ def get_polar_motion(time):
+     """
+     # Get the polar motion from the IERS table
+     iers_table = iers.earth_orientation_table.get()
+-    xp, yp, status = iers_table.pm_xy(time, return_status=True)
++    jd1, jd2 = get_jd12(time, 'utc')
++    xp, yp, status = iers_table.pm_xy(jd1, jd2, return_status=True)
+ 
+     wmsg = (
+         'Tried to get polar motions for times {} IERS data is '
+@@ -114,7 +115,9 @@ def get_jd12(time, scale):
+         newtime = time
+     else:
+         try:
+-            newtime = getattr(time, scale)
++            with warnings.catch_warnings():
++                warnings.simplefilter('ignore', AstropyWarning)
++                newtime = getattr(time, scale)
+         except iers.IERSRangeError as e:
+             _warn_iers(e)
+             newtime = time

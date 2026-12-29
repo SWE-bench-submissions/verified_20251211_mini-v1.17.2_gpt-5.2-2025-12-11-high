@@ -1,0 +1,78 @@
+diff --git a/django/db/backends/sqlite3/base.py b/django/db/backends/sqlite3/base.py
+index 31e8a55a43..efa275aae3 100644
+--- a/django/db/backends/sqlite3/base.py
++++ b/django/db/backends/sqlite3/base.py
+@@ -561,6 +561,8 @@ def _sqlite_format_dtdelta(conn, lhs, rhs):
+         return None
+     # typecast_timestamp returns a date or a datetime without timezone.
+     # It will be formatted as "%Y-%m-%d" or "%Y-%m-%d %H:%M:%S[.%f]"
++    if isinstance(out, datetime.timedelta):
++        return duration_microseconds(out)
+     return str(out)
+ 
+ 
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index a156c5e881..7b2e86b7f5 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -479,26 +479,56 @@ class CombinedExpression(SQLiteNumericMixin, Expression):
+ 
+ 
+ class DurationExpression(CombinedExpression):
+-    def compile(self, side, compiler, connection):
++    @staticmethod
++    def _get_internal_type(expr):
++        if isinstance(expr, DurationValue):
++            return 'DurationField'
++        try:
++            return expr.output_field.get_internal_type()
++        except FieldError:
++            return None
++
++    def _is_duration_only(self, lhs, rhs):
++        return (
++            self._get_internal_type(lhs) == 'DurationField' and
++            self._get_internal_type(rhs) == 'DurationField'
++        )
++
++    def compile(self, side, other, compiler, connection):
++        # If this is a duration-only expression (duration +/- duration), operate
++        # on raw microseconds (bigint) rather than backend-specific interval
++        # syntax which is intended for datetime arithmetic.
++        duration_only = self._is_duration_only(side, other)
++
++        if (
++            isinstance(side, DurationValue) and duration_only and
++            not connection.features.has_native_duration_field
++        ):
++            # Compile DurationValue like a regular Value(DurationField), i.e. as
++            # an integer number of microseconds, not as an INTERVAL.
++            field = fields.DurationField()
++            return '%s', [field.get_db_prep_value(side.value, connection)]
++
+         if not isinstance(side, DurationValue):
+             try:
+                 output = side.output_field
+             except FieldError:
+                 pass
+             else:
+-                if output.get_internal_type() == 'DurationField':
++                if output.get_internal_type() == 'DurationField' and not duration_only:
+                     sql, params = compiler.compile(side)
+                     return connection.ops.format_for_duration_arithmetic(sql), params
++
+         return compiler.compile(side)
+ 
+     def as_sql(self, compiler, connection):
+         connection.ops.check_expression_support(self)
+         expressions = []
+         expression_params = []
+-        sql, params = self.compile(self.lhs, compiler, connection)
++        sql, params = self.compile(self.lhs, self.rhs, compiler, connection)
+         expressions.append(sql)
+         expression_params.extend(params)
+-        sql, params = self.compile(self.rhs, compiler, connection)
++        sql, params = self.compile(self.rhs, self.lhs, compiler, connection)
+         expressions.append(sql)
+         expression_params.extend(params)
+         # order of precedence

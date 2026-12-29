@@ -1,0 +1,74 @@
+diff --git a/requests/sessions.py b/requests/sessions.py
+index 3f59cab9..f0ee1493 100644
+--- a/requests/sessions.py
++++ b/requests/sessions.py
+@@ -293,7 +293,7 @@ class SessionRedirectMixin(object):
+         except KeyError:
+             username, password = None, None
+ 
+-        if username and password:
++        if username:
+             headers['Proxy-Authorization'] = _basic_auth_str(username, password)
+ 
+         return new_proxies
+diff --git a/requests/utils.py b/requests/utils.py
+index 1c2ae4e0..56c8ae72 100644
+--- a/requests/utils.py
++++ b/requests/utils.py
+@@ -983,19 +983,48 @@ def prepend_scheme_if_needed(url, new_scheme):
+ 
+ 
+ def get_auth_from_url(url):
+-    """Given a url with authentication components, extract them into a tuple of
+-    username,password.
++    """Given a URL with authentication components, extract them into a
++    ``(username, password)`` tuple.
+ 
+-    :rtype: (str,str)
+-    """
+-    parsed = urlparse(url)
++    This function intentionally parses credentials from the raw authority
++    (``netloc``) instead of using ``ParseResult.username/password``.
++    Some Python versions changed how multiple ``@`` characters inside the
++    authority are handled, which can break common proxy URLs that embed
++    email-style usernames or passwords containing ``@``.
+ 
++    :rtype: (str, str)
++    """
+     try:
+-        auth = (unquote(parsed.username), unquote(parsed.password))
++        parsed = urlparse(url)
+     except (AttributeError, TypeError):
+-        auth = ('', '')
++        return ('', '')
++
++    # Prefer the raw netloc (authority) because it contains the original
++    # userinfo/host split, regardless of how stdlib chooses to expose
++    # parsed.username/parsed.password.
++    netloc = parsed.netloc
++    if not netloc:
++        # Match behaviour in other helpers that compensate for urlparse quirks.
++        netloc = parsed.path
+ 
+-    return auth
++    if not netloc or '@' not in netloc:
++        return ('', '')
++
++    userinfo, _hostinfo = netloc.rsplit('@', 1)
++    if not userinfo:
++        return ('', '')
++
++    # Keep backwards-compatibility (and avoid surprising auth injection):
++    # only treat userinfo as credentials when a ':' separator is present.
++    if ':' not in userinfo:
++        return ('', '')
++
++    username, password = userinfo.split(':', 1)
++
++    try:
++        return (unquote(username), unquote(password))
++    except (AttributeError, TypeError):
++        return ('', '')
+ 
+ 
+ # Moved outside of function to avoid recompile every call

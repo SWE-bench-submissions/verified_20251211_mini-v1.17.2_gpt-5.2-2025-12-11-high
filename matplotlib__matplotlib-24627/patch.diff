@@ -1,0 +1,97 @@
+diff --git a/lib/matplotlib/axes/_base.py b/lib/matplotlib/axes/_base.py
+index 90b0bf117e..a24c2520a9 100644
+--- a/lib/matplotlib/axes/_base.py
++++ b/lib/matplotlib/axes/_base.py
+@@ -1289,6 +1289,33 @@ class _AxesBase(martist.Artist):
+         for spine in self.spines.values():
+             spine.clear()
+ 
++        # Clear parent references on artists that are removed by clearing.
++        # (Calling Artist.remove() is not appropriate here because we are
++        # already mutating the Axes' own internal state.)
++        old_children = list(getattr(self, "_children", []))
++        old_child_axes = list(getattr(self, "child_axes", []))
++        old_legend = getattr(self, "legend_", None)
++        old_patch = getattr(self, "patch", None)
++        old_titles = [getattr(self, "title", None),
++                      getattr(self, "_left_title", None),
++                      getattr(self, "_right_title", None)]
++
++        def _deparent(artist):
++            if artist is None:
++                return
++            artist.stale_callback = None
++            artist.axes = None
++            artist.figure = None
++
++        for artist in old_children:
++            _deparent(artist)
++        for ax in old_child_axes:
++            _deparent(ax)
++        _deparent(old_legend)
++        for artist in old_titles:
++            _deparent(artist)
++        _deparent(old_patch)
++
+         self.ignore_existing_data_limits = True
+         self.callbacks = cbook.CallbackRegistry(
+             signals=["xlim_changed", "ylim_changed", "zlim_changed"])
+diff --git a/lib/matplotlib/axis.py b/lib/matplotlib/axis.py
+index fff753704c..6f278fb7f7 100644
+--- a/lib/matplotlib/axis.py
++++ b/lib/matplotlib/axis.py
+@@ -897,6 +897,27 @@ class Axis(martist.Artist):
+         Each list starts with a single fresh Tick.
+         """
+         # Restore the lazy tick lists.
++        # If ticks have been instantiated, clearing the Axis must also
++        # decouple those Tick artists (and their child artists) from their
++        # previous Axes/Figure.
++        ticks = []
++        if "majorTicks" in self.__dict__:
++            ticks.extend(self.__dict__["majorTicks"])
++        if "minorTicks" in self.__dict__:
++            ticks.extend(self.__dict__["minorTicks"])
++
++        def _deparent(artist):
++            if artist is None:
++                return
++            artist.stale_callback = None
++            artist.axes = None
++            artist.figure = None
++
++        for tick in ticks:
++            for child in tick.get_children():
++                _deparent(child)
++            _deparent(tick)
++
+         try:
+             del self.majorTicks
+         except AttributeError:
+diff --git a/lib/matplotlib/figure.py b/lib/matplotlib/figure.py
+index 6c18ba1a64..f63c9c2729 100644
+--- a/lib/matplotlib/figure.py
++++ b/lib/matplotlib/figure.py
+@@ -948,6 +948,22 @@ default: %(va)s
+         for ax in tuple(self.axes):  # Iterate over the copy.
+             ax.clear()
+             self.delaxes(ax)  # Remove ax from self._axstack.
++            # Clearing the figure deparents Axes instances.
++            ax.stale_callback = None
++            ax.axes = None
++            ax.figure = None
++
++        # Deparent figure-level artists that are removed by clearing.
++        for _artist in (*self.artists, *self.lines, *self.patches, *self.texts,
++                        *self.images, *self.legends):
++            _artist.stale_callback = None
++            _artist.axes = None
++            _artist.figure = None
++        for _artist in (self._suptitle, self._supxlabel, self._supylabel):
++            if _artist is not None:
++                _artist.stale_callback = None
++                _artist.axes = None
++                _artist.figure = None
+ 
+         self.artists = []
+         self.lines = []

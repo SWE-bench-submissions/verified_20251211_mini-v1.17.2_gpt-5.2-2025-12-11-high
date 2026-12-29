@@ -1,0 +1,72 @@
+diff --git a/django/db/models/fields/related_descriptors.py b/django/db/models/fields/related_descriptors.py
+index d5aa968400..457ad6dea2 100644
+--- a/django/db/models/fields/related_descriptors.py
++++ b/django/db/models/fields/related_descriptors.py
+@@ -72,6 +72,32 @@ from django.db.models.utils import resolve_callables
+ from django.utils.functional import cached_property
+ 
+ 
++def _merge_loaded_concrete_fields(from_obj, to_obj):
++    """
++    Merge loaded concrete field values from ``from_obj`` into ``to_obj``.
++
++    This is used when prefetching results in multiple Python instances for the
++    same database row (same model + primary key) with different sets of deferred
++    fields. Any concrete fields loaded on ``from_obj`` but deferred on
++    ``to_obj`` are copied over to avoid additional queries when accessing them.
++    """
++    if from_obj is None or to_obj is None or from_obj is to_obj:
++        return
++    # Only merge when both objects represent the same concrete row.
++    if from_obj._meta.concrete_model is not to_obj._meta.concrete_model:
++        return
++    if from_obj.pk != to_obj.pk:
++        return
++    to_dict = to_obj.__dict__
++    from_dict = from_obj.__dict__
++    for field in to_obj._meta.concrete_fields:
++        attname = field.attname
++        if attname in from_dict and attname not in to_dict:
++            to_dict[attname] = from_dict[attname]
++
++
++
++
+ class ForeignKeyDeferredAttribute(DeferredAttribute):
+     def __set__(self, instance, value):
+         if instance.__dict__.get(self.field.attname) != value and self.field.is_cached(instance):
+@@ -377,6 +403,15 @@ class ReverseOneToOneDescriptor:
+         # we must manage the reverse relation cache manually.
+         for rel_obj in queryset:
+             instance = instances_dict[rel_obj_attr(rel_obj)]
++            # If a nested prefetch already cached the forward relation (e.g.
++            # Profile.user), merge any loaded concrete fields into the parent
++            # instance before caching it. This prevents reintroducing deferred
++            # fields when following prefetches back to the "parent" object.
++            try:
++                cached = self.related.field.get_cached_value(rel_obj)
++            except KeyError:
++                cached = None
++            _merge_loaded_concrete_fields(cached, instance)
+             self.related.field.set_cached_value(rel_obj, instance)
+         return queryset, rel_obj_attr, instance_attr, True, self.related.get_cache_name(), False
+ 
+@@ -647,7 +682,17 @@ def create_reverse_many_to_one_manager(superclass, rel):
+             # the reverse relation manually.
+             for rel_obj in queryset:
+                 instance = instances_dict[rel_obj_attr(rel_obj)]
+-                setattr(rel_obj, self.field.name, instance)
++                # If a nested prefetch already cached the forward relation
++                # (e.g. Profile.user), merge any loaded concrete fields into the
++                # parent instance before caching it. This prevents reintroducing
++                # deferred fields when following prefetches back to the
++                # "parent" object.
++                try:
++                    cached = self.field.get_cached_value(rel_obj)
++                except KeyError:
++                    cached = None
++                _merge_loaded_concrete_fields(cached, instance)
++                self.field.set_cached_value(rel_obj, instance)
+             cache_name = self.field.remote_field.get_cache_name()
+             return queryset, rel_obj_attr, instance_attr, False, cache_name, False
+ 

@@ -1,0 +1,44 @@
+diff --git a/django/db/backends/base/schema.py b/django/db/backends/base/schema.py
+index f2ca8c8df9..54abafd1f1 100644
+--- a/django/db/backends/base/schema.py
++++ b/django/db/backends/base/schema.py
+@@ -562,12 +562,39 @@ class BaseDatabaseSchemaEditor:
+         }
+         meta_index_names = {constraint.name for constraint in model._meta.indexes}
+         columns = [model._meta.get_field(field).column for field in fields]
++        constraint_kwargs = constraint_kwargs.copy()
++        # When dropping a UNIQUE constraint, ignore primary key constraints.
++        # Primary keys are also unique and would otherwise be returned by
++        # introspection for single-column unique_together declarations.
++        if constraint_kwargs.get("unique") and "primary_key" not in constraint_kwargs:
++            constraint_kwargs["primary_key"] = False
+         constraint_names = self._constraint_names(
+             model,
+             columns,
+             exclude=meta_constraint_names | meta_index_names,
+             **constraint_kwargs,
+         )
++        # If multiple constraints match (e.g., a single-column unique_together on a
++        # field that's also unique), prefer dropping Django's auto-generated
++        # constraint/index name for [unique|index]_together.
++        if len(constraint_names) > 1:
++            suffix = None
++            if constraint_kwargs.get("unique"):
++                suffix = "_uniq"
++            elif constraint_kwargs.get("index") and constraint_kwargs.get("unique") is False:
++                suffix = "_idx"
++            if suffix:
++                expected_name = self._create_index_name(
++                    model._meta.db_table, columns, suffix=suffix
++                )
++                expected_names = {
++                    expected_name,
++                    self.connection.introspection.identifier_converter(expected_name),
++                }
++                for expected in expected_names:
++                    if expected in constraint_names:
++                        constraint_names = [expected]
++                        break
+         if len(constraint_names) != 1:
+             raise ValueError(
+                 "Found wrong number (%s) of constraints for %s(%s)"

@@ -1,0 +1,45 @@
+diff --git a/django/utils/deprecation.py b/django/utils/deprecation.py
+index b2c681b33c..a309a9f549 100644
+--- a/django/utils/deprecation.py
++++ b/django/utils/deprecation.py
+@@ -97,19 +97,33 @@ class MiddlewareMixin:
+         self._async_check()
+         super().__init__()
+ 
++    def _is_coroutine_callable(self, func):
++        """
++        Return True if *func* is async (a coroutine function) or if it's a
++        callable object with an async __call__().
++
++        This is needed because asgiref's sync_to_async()/SyncToAsync wrapper is
++        a callable instance whose __call__ is async, but asyncio.iscoroutinefunction()
++        returns False for the instance itself.
++        """
++        call = getattr(func, '__call__', None)
++        return asyncio.iscoroutinefunction(func) or (
++            call is not None and asyncio.iscoroutinefunction(call)
++        )
++
+     def _async_check(self):
+         """
+-        If get_response is a coroutine function, turns us into async mode so
+-        a thread is not consumed during a whole request.
++        If get_response is async, turn us into async mode so a thread is not
++        consumed for the duration of the request.
+         """
+-        if asyncio.iscoroutinefunction(self.get_response):
+-            # Mark the class as async-capable, but do the actual switch
+-            # inside __call__ to avoid swapping out dunder methods
++        if self._is_coroutine_callable(self.get_response):
++            # Mark the instance as a coroutine function, but do the actual
++            # switch inside __call__ to avoid swapping out dunder methods.
+             self._is_coroutine = asyncio.coroutines._is_coroutine
+ 
+     def __call__(self, request):
+-        # Exit out to async mode, if needed
+-        if asyncio.iscoroutinefunction(self.get_response):
++        # Exit out to async mode, if needed.
++        if self._is_coroutine_callable(self.get_response):
+             return self.__acall__(request)
+         response = None
+         if hasattr(self, 'process_request'):

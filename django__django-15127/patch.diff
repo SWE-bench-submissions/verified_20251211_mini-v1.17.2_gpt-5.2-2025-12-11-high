@@ -1,0 +1,53 @@
+diff --git a/django/contrib/messages/storage/base.py b/django/contrib/messages/storage/base.py
+index 01422066a6..c071c2b234 100644
+--- a/django/contrib/messages/storage/base.py
++++ b/django/contrib/messages/storage/base.py
+@@ -1,8 +1,6 @@
+ from django.conf import settings
+ from django.contrib.messages import constants, utils
+ 
+-LEVEL_TAGS = utils.get_level_tags()
+-
+ 
+ class Message:
+     """
+@@ -38,7 +36,10 @@ class Message:
+ 
+     @property
+     def level_tag(self):
+-        return LEVEL_TAGS.get(self.level, '')
++        # Compute the level tags dynamically so that changes to MESSAGE_TAGS
++        # (e.g. via @override_settings) are reflected without requiring a module
++        # reload.
++        return utils.get_level_tags().get(self.level, '')
+ 
+ 
+ class BaseStorage:
+diff --git a/django/contrib/messages/utils.py b/django/contrib/messages/utils.py
+index 9013044969..113bd2e16a 100644
+--- a/django/contrib/messages/utils.py
++++ b/django/contrib/messages/utils.py
+@@ -1,7 +1,10 @@
++from functools import lru_cache
++
+ from django.conf import settings
+ from django.contrib.messages import constants
++from django.core.signals import setting_changed
+ 
+-
++@lru_cache(maxsize=None)
+ def get_level_tags():
+     """
+     Return the message level tags.
+@@ -10,3 +13,11 @@ def get_level_tags():
+         **constants.DEFAULT_TAGS,
+         **getattr(settings, 'MESSAGE_TAGS', {}),
+     }
++
++
++def _clear_level_tags_cache(*, setting, **kwargs):
++    if setting == 'MESSAGE_TAGS':
++        get_level_tags.cache_clear()
++
++
++setting_changed.connect(_clear_level_tags_cache)

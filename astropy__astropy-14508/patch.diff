@@ -1,0 +1,46 @@
+diff --git a/astropy/io/fits/card.py b/astropy/io/fits/card.py
+index 118bfced89..fd051a758a 100644
+--- a/astropy/io/fits/card.py
++++ b/astropy/io/fits/card.py
+@@ -1299,7 +1299,29 @@ def _format_value(value):
+ 
+ def _format_float(value):
+     """Format a floating number to make sure it gets the decimal point."""
+-    value_str = f"{value:.16G}"
++    # Prefer Python's shortest round-trippable representation.  Using a fixed
++    # precision (e.g. ``.16G``) can expose binary rounding artifacts like
++    # ``0.009124999999999999`` for values that are more naturally represented
++    # as ``0.009125``.
++    value_str = str(value)
++
++    # If the default representation does not fit in the FITS value field, fall
++    # back to a fixed precision representation and then truncate as needed (see
++    # below).
++    if len(value_str) > 20:
++        value_str = f"{value:.16G}"
++
++    # Normalize exponent to use 'E' (FITS convention) and ensure it is padded
++    # to at least two digits.
++    if "e" in value_str:
++        value_str = value_str.replace("e", "E")
++
++    # Special values (NaN/Inf) are allowed in FITS headers and should not have
++    # a decimal point appended.
++    if not np.isfinite(value):
++        return value_str.upper()
++
++
+     if "." not in value_str and "E" not in value_str:
+         value_str += ".0"
+     elif "E" in value_str:
+diff --git a/pyproject.toml b/pyproject.toml
+index 65df5b1b77..d02c4f9eda 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,5 +1,5 @@
+ [build-system]
+-requires = ["setuptools",
++requires = ["setuptools==68.0.0",
+             "setuptools_scm>=6.2",
+             "wheel",
+             "cython==0.29.30",

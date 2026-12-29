@@ -1,0 +1,1421 @@
+{
+  "info": {
+    "exit_status": "Submitted",
+    "submission": "diff --git a/lib/matplotlib/offsetbox.py b/lib/matplotlib/offsetbox.py\nindex 1dee8a23d9..4edf58ff4c 100644\n--- a/lib/matplotlib/offsetbox.py\n+++ b/lib/matplotlib/offsetbox.py\n@@ -1505,8 +1505,9 @@ class DraggableBase:\n         if not ref_artist.pickable():\n             ref_artist.set_picker(True)\n         self.got_artist = False\n+        self._use_blit_requested = use_blit\n         self.canvas = self.ref_artist.figure.canvas\n-        self._use_blit = use_blit and self.canvas.supports_blit\n+        self._use_blit = self._use_blit_requested and self.canvas.supports_blit\n         self.cids = [\n             self.canvas.callbacks._connect_picklable(\n                 'pick_event', self.on_pick),\n@@ -1514,7 +1515,38 @@ class DraggableBase:\n                 'button_release_event', self.on_release),\n         ]\n \n+    def __getstate__(self):\n+        state = self.__dict__.copy()\n+        # The canvas may be a GUI canvas (e.g. QtAgg), which is not picklable.\n+        state['canvas'] = None\n+        # Transient interaction state / renderer-dependent caches.\n+        state['got_artist'] = False\n+        state.pop('background', None)\n+        state.pop('_c1', None)\n+        state.pop('mouse_x', None)\n+        state.pop('mouse_y', None)\n+        return state\n+\n+    def __setstate__(self, state):\n+        self.__dict__.update(state)\n+        # Backward-compat: older pickles don't have _use_blit_requested.\n+        if not hasattr(self, '_use_blit_requested'):\n+            self._use_blit_requested = getattr(self, '_use_blit', False)\n+        self.got_artist = False\n+        self._update_canvas()\n+\n+    def _update_canvas(self):\n+        \"\"\"Refresh the cached canvas reference (e.g. after backend changes).\"\"\"\n+        fig = getattr(self.ref_artist, 'figure', None)\n+        canvas = getattr(fig, 'canvas', None) if fig is not None else None\n+        if canvas is not None:\n+            self.canvas = canvas\n+            self._use_blit = self._use_blit_requested and canvas.supports_blit\n+        else:\n+            self._use_blit = False\n+\n     def on_motion(self, evt):\n+        self._update_canvas()\n         if self._check_still_parented() and self.got_artist:\n             dx = evt.x - self.mouse_x\n             dy = evt.y - self.mouse_y\n@@ -1528,6 +1560,7 @@ class DraggableBase:\n                 self.canvas.draw()\n \n     def on_pick(self, evt):\n+        self._update_canvas()\n         if self._check_still_parented() and evt.artist == self.ref_artist:\n             self.mouse_x = evt.mouseevent.x\n             self.mouse_y = evt.mouseevent.y\n@@ -1540,11 +1573,12 @@ class DraggableBase:\n                 self.ref_artist.draw(\n                     self.ref_artist.figure._get_renderer())\n                 self.canvas.blit()\n-            self._c1 = self.canvas.callbacks._connect_picklable(\n+            self._c1 = self.canvas.callbacks.connect(\n                 \"motion_notify_event\", self.on_motion)\n             self.save_offset()\n \n     def on_release(self, event):\n+        self._update_canvas()\n         if self._check_still_parented() and self.got_artist:\n             self.finalize_offset()\n             self.got_artist = False\n@@ -1562,6 +1596,10 @@ class DraggableBase:\n \n     def disconnect(self):\n         \"\"\"Disconnect the callbacks.\"\"\"\n+        if getattr(self.ref_artist, 'figure', None) is not None:\n+            self._update_canvas()\n+        if self.canvas is None:\n+            return\n         for cid in self.cids:\n             self.canvas.mpl_disconnect(cid)\n         try:\n",
+    "model_stats": {
+      "instance_cost": 0.8702714999999999,
+      "api_calls": 26
+    },
+    "mini_version": "1.17.2",
+    "config": {
+      "agent": {
+        "system_template": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.\n",
+        "instance_template": "<pr_description>\nConsider the following PR description:\n{{task}}\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>\n",
+        "timeout_template": "The last command <command>{{action['action']}}</command> timed out and has been killed.\nThe output of the command was:\n <output>\n{{output}}\n</output>\nPlease try another command and make sure to avoid those requiring interactive input.",
+        "format_error_template": "Please always provide EXACTLY ONE action in triple backticks, found {{actions|length}} actions.\n\nPlease format your action in triple backticks as shown in <response_example>.\n\n<response_example>\nHere are some thoughts about why you want to perform the action.\n\n```bash\n<action>\n```\n</response_example>\n\nIf you have completed your assignment, please consult the first message about how to\nsubmit your solution (you will not be able to continue working on this task after that).\n",
+        "action_observation_template": "<returncode>{{output.returncode}}</returncode>\n{% if output.output | length < 10000 -%}\n<output>\n{{ output.output -}}\n</output>\n{%- else -%}\n<warning>\nThe output of your last command was too long.\nPlease try a different command that produces less output.\nIf you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.\nIf you're using grep or find and it produced too much output, you can use a more selective search pattern.\nIf you really need to see something from the full command's output, you can redirect output to a file and then search in that file.\n</warning>\n{%- set elided_chars = output.output | length - 10000 -%}\n<output_head>\n{{ output.output[:5000] }}\n</output_head>\n<elided_chars>\n{{ elided_chars }} characters elided\n</elided_chars>\n<output_tail>\n{{ output.output[-5000:] }}\n</output_tail>\n{%- endif -%}\n",
+        "action_regex": "```bash\\s*\\n(.*?)\\n```",
+        "step_limit": 250,
+        "cost_limit": 3.0
+      },
+      "model": {
+        "model_name": "@openai/gpt-5.2-2025-12-11",
+        "model_kwargs": {
+          "reasoning_effort": "high"
+        },
+        "litellm_model_registry": "/home/klieret/litellm_model_registry.json",
+        "litellm_model_name_override": "",
+        "set_cache_control": null,
+        "cost_tracking": "default"
+      },
+      "environment": {
+        "image": "docker.io/swebench/sweb.eval.x86_64.matplotlib_1776_matplotlib-25311:latest",
+        "cwd": "/testbed",
+        "env": {
+          "PAGER": "cat",
+          "MANPAGER": "cat",
+          "LESS": "-R",
+          "PIP_PROGRESS_BAR": "off",
+          "TQDM_DISABLE": "1"
+        },
+        "forward_env": [],
+        "timeout": 60,
+        "executable": "docker",
+        "run_args": [
+          "--rm"
+        ],
+        "container_timeout": "2h",
+        "pull_timeout": 120
+      },
+      "agent_type": "minisweagent.run.extra.swebench.ProgressTrackingAgent",
+      "model_type": "minisweagent.models.portkey_model.PortkeyModel",
+      "environment_type": "minisweagent.environments.docker.DockerEnvironment"
+    }
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.",
+      "timestamp": 1765479082.044795
+    },
+    {
+      "role": "user",
+      "content": "<pr_description>\nConsider the following PR description:\n[Bug]: Unable to pickle figure with draggable legend\n### Bug summary\r\n\r\nI am unable to pickle figure with draggable legend. Same error comes for draggable annotations.\r\n\r\n\r\n\r\n\r\n\r\n### Code for reproduction\r\n\r\n```python\r\nimport matplotlib.pyplot as plt\r\nimport pickle\r\n\r\nfig = plt.figure()\r\nax = fig.add_subplot(111)\r\n\r\ntime=[0,1,2,3,4]\r\nspeed=[40,43,45,47,48]\r\n\r\nax.plot(time,speed,label=\"speed\")\r\n\r\nleg=ax.legend()\r\nleg.set_draggable(True) #pickling works after removing this line \r\n\r\npickle.dumps(fig)\r\nplt.show()\r\n```\r\n\r\n\r\n### Actual outcome\r\n\r\n`TypeError: cannot pickle 'FigureCanvasQTAgg' object`\r\n\r\n### Expected outcome\r\n\r\nPickling successful\r\n\r\n### Additional information\r\n\r\n_No response_\r\n\r\n### Operating system\r\n\r\nWindows 10\r\n\r\n### Matplotlib Version\r\n\r\n3.7.0\r\n\r\n### Matplotlib Backend\r\n\r\n_No response_\r\n\r\n### Python version\r\n\r\n3.10\r\n\r\n### Jupyter version\r\n\r\n_No response_\r\n\r\n### Installation\r\n\r\npip\n\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>",
+      "timestamp": 1765479082.0458078
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to inspect the repository layout to locate the Matplotlib source files involved in pickling and draggable legends/annotations. I\u2019ll start by listing the contents of the working directory.\n\n```bash\ncd /testbed && ls -la\n```",
+      "timestamp": 1765479085.1169577,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg30MGwEqX0x09T6svri7aULOoTQ",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to inspect the repository layout to locate the Matplotlib source files involved in pickling and draggable legends/annotations. I\u2019ll start by listing the contents of the working directory.\n\n```bash\ncd /testbed && ls -la\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479082,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 1405,
+            "completion_tokens": 77,
+            "total_tokens": 1482,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 15,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00266875
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ntotal 228\ndrwxrwxrwx 1 root root  4096 Mar  2  2025 .\ndrwxr-xr-x 1 root root  4096 Dec 11 18:51 ..\n-rw-r--r-- 1 root root  2985 Mar  2  2025 .appveyor.yml\ndrwxrwxrwx 2 root root  4096 Mar  2  2025 .circleci\n-rw-r--r-- 1 root root   227 Mar  2  2025 .coveragerc\n-rw-r--r-- 1 root root  4028 Mar  2  2025 .flake8\ndrwxrwxrwx 8 root root  4096 Mar  2  2025 .git\n-rw-r--r-- 1 root root   404 Mar  2  2025 .git-blame-ignore-revs\n-rw-r--r-- 1 root root   111 Mar  2  2025 .git_archival.txt\n-rw-r--r-- 1 root root   112 Mar  2  2025 .gitattributes\ndrwxrwxrwx 4 root root  4096 Mar  2  2025 .github\n-rw-r--r-- 1 root root  1826 Mar  2  2025 .gitignore\n-rw-r--r-- 1 root root   639 Mar  2  2025 .lgtm.yml\n-rw-r--r-- 1 root root  8849 Mar  2  2025 .mailmap\n-rw-r--r-- 1 root root   164 Mar  2  2025 .matplotlib-repo\n-rw-r--r-- 1 root root    44 Mar  2  2025 .meeseeksdev.yml\n-rw-r--r-- 1 root root  1347 Mar  2  2025 .pre-commit-config.yaml\n-rw-r--r-- 1 root root   529 Mar  2  2025 CITATION.bib\n-rw-r--r-- 1 root root  5678 Mar  2  2025 CODE_OF_CONDUCT.md\n-rw-r--r-- 1 root root    35 Mar  2  2025 INSTALL.rst\ndrwxrwxrwx 2 root root  4096 Mar  2  2025 LICENSE\n-rw-r--r-- 1 root root  3504 Mar  2  2025 README.md\n-rw-r--r-- 1 root root   835 Mar  2  2025 SECURITY.md\ndrwxr-xr-x 2 root root  4096 Mar  2  2025 __pycache__\n-rw-r--r-- 1 root root  5213 Mar  2  2025 azure-pipelines.yml\ndrwxr-xr-x 4 root root  4096 Mar  2  2025 build\ndrwxrwxrwx 2 root root  4096 Mar  2  2025 ci\ndrwxrwxrwx 9 root root  4096 Mar  2  2025 doc\n-rw-r--r-- 1 root root  1205 Mar  2  2025 environment.yml\ndrwxrwxrwx 4 root root  4096 Mar  2  2025 extern\ndrwxrwxrwx 5 root root  4096 Mar  2  2025 galleries\ndrwxrwxrwx 5 root root  4096 Mar  2  2025 lib\n-rw-r--r-- 1 root root  1390 Mar  2  2025 mplsetup.cfg.template\n-rw-r--r-- 1 root root  4307 Mar  2  2025 pyproject.toml\n-rw-r--r-- 1 root root   446 Mar  2  2025 pytest.ini\ndrwxrwxrwx 5 root root  4096 Mar  2  2025 requirements\n-rw-r--r-- 1 root root   132 Mar  2  2025 setup.cfg\n-rw-r--r-- 1 root root 13662 Mar  2  2025 setup.py\n-rw-r--r-- 1 root root 28533 Mar  2  2025 setupext.py\ndrwxrwxrwx 4 root root  4096 Mar  2  2025 src\ndrwxr-xr-x 2 root root  4096 Mar  2  2025 tmp\ndrwxrwxrwx 2 root root  4096 Mar  2  2025 tools\n-rw-r--r-- 1 root root   583 Mar  2  2025 tox.ini\n</output>",
+      "timestamp": 1765479088.6821263
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The pickling error likely comes from the draggable helper storing a reference to the canvas (e.g., FigureCanvasQTAgg), which is not picklable. I\u2019ll locate the implementation of `set_draggable` / draggable legend and see what state is stored.\n\n```bash\ncd /testbed && rg -n \"set_draggable|Draggable|draggable\" lib/matplotlib | head -n 50\n```",
+      "timestamp": 1765479091.266259,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg36CWlYllBMbmxE7fRLUhoswhpY",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The pickling error likely comes from the draggable helper storing a reference to the canvas (e.g., FigureCanvasQTAgg), which is not picklable. I\u2019ll locate the implementation of `set_draggable` / draggable legend and see what state is stored.\n\n```bash\ncd /testbed && rg -n \"set_draggable|Draggable|draggable\" lib/matplotlib | head -n 50\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479088,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 2578,
+            "completion_tokens": 144,
+            "total_tokens": 2722,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 43,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0051135
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nbash: line 1: rg: command not found\n</output>",
+      "timestamp": 1765479091.6018932
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: `rg` isn\u2019t available, so I\u2019ll use `grep -R` to find where draggable legends/annotations are implemented, focusing on `set_draggable` and `DraggableLegend`.\n\n```bash\ncd /testbed && grep -RIn --line-number \"set_draggable\\|Draggable\\|draggable\" lib/matplotlib | head -n 80\n```",
+      "timestamp": 1765479101.354676,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg3HRc9NzQSGv9Cg1eZzUqWLO8qz",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: `rg` isn\u2019t available, so I\u2019ll use `grep -R` to find where draggable legends/annotations are implemented, focusing on `set_draggable` and `DraggableLegend`.\n\n```bash\ncd /testbed && grep -RIn --line-number \"set_draggable\\|Draggable\\|draggable\" lib/matplotlib | head -n 80\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479099,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 2707,
+            "completion_tokens": 107,
+            "total_tokens": 2814,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 15,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00494725
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nlib/matplotlib/backends/qt_editor/figureoptions.py:241:            draggable = None\nlib/matplotlib/backends/qt_editor/figureoptions.py:245:                draggable = old_legend._draggable is not None\nlib/matplotlib/backends/qt_editor/figureoptions.py:249:                new_legend.set_draggable(draggable)\nlib/matplotlib/offsetbox.py:1474:class DraggableBase:\nlib/matplotlib/offsetbox.py:1476:    Helper base class for a draggable artist (legend, offsetbox).\nlib/matplotlib/offsetbox.py:1497:    In the current implementation of `.DraggableLegend` and\nlib/matplotlib/offsetbox.py:1498:    `DraggableAnnotation`, `update_offset` places the artists in display\nlib/matplotlib/offsetbox.py:1584:class DraggableOffsetBox(DraggableBase):\nlib/matplotlib/offsetbox.py:1609:class DraggableAnnotation(DraggableBase):\nlib/matplotlib/text.py:1467:        self._draggable = None\nlib/matplotlib/text.py:1620:    def draggable(self, state=None, use_blit=False):\nlib/matplotlib/text.py:1622:        Set whether the annotation is draggable with the mouse.\nlib/matplotlib/text.py:1632:        DraggableAnnotation or None\nlib/matplotlib/text.py:1633:            If the annotation is draggable, the corresponding\nlib/matplotlib/text.py:1634:            `.DraggableAnnotation` helper is returned.\nlib/matplotlib/text.py:1636:        from matplotlib.offsetbox import DraggableAnnotation\nlib/matplotlib/text.py:1637:        is_draggable = self._draggable is not None\nlib/matplotlib/text.py:1641:            state = not is_draggable\nlib/matplotlib/text.py:1644:            if self._draggable is None:\nlib/matplotlib/text.py:1645:                self._draggable = DraggableAnnotation(self, use_blit)\nlib/matplotlib/text.py:1647:            if self._draggable is not None:\nlib/matplotlib/text.py:1648:                self._draggable.disconnect()\nlib/matplotlib/text.py:1649:            self._draggable = None\nlib/matplotlib/text.py:1651:        return self._draggable\nlib/matplotlib/tests/test_legend.py:1026:def test_get_set_draggable():\nlib/matplotlib/tests/test_legend.py:1028:    assert not legend.get_draggable()\nlib/matplotlib/tests/test_legend.py:1029:    legend.set_draggable(True)\nlib/matplotlib/tests/test_legend.py:1030:    assert legend.get_draggable()\nlib/matplotlib/tests/test_legend.py:1031:    legend.set_draggable(False)\nlib/matplotlib/tests/test_legend.py:1032:    assert not legend.get_draggable()\nlib/matplotlib/tests/test_legend.py:1035:@pytest.mark.parametrize('draggable', (True, False))\nlib/matplotlib/tests/test_legend.py:1036:def test_legend_draggable(draggable):\nlib/matplotlib/tests/test_legend.py:1039:    leg = ax.legend(draggable=draggable)\nlib/matplotlib/tests/test_legend.py:1040:    assert leg.get_draggable() is draggable\nlib/matplotlib/legend.py:45:    AnchoredOffsetbox, DraggableOffsetBox,\nlib/matplotlib/legend.py:53:class DraggableLegend(DraggableOffsetBox):\nlib/matplotlib/legend.py:252:draggable : bool, default: False\nlib/matplotlib/legend.py:384:        draggable=False  # whether the legend can be dragged with the mouse\nlib/matplotlib/legend.py:614:        self._draggable = None\nlib/matplotlib/legend.py:615:        self.set_draggable(state=draggable)\nlib/matplotlib/legend.py:1173:    def set_draggable(self, state, use_blit=False, update='loc'):\nlib/matplotlib/legend.py:1192:        `.DraggableLegend` or *None*\nlib/matplotlib/legend.py:1193:            If *state* is ``True`` this returns the `.DraggableLegend` helper\nlib/matplotlib/legend.py:1197:            if self._draggable is None:\nlib/matplotlib/legend.py:1198:                self._draggable = DraggableLegend(self,\nlib/matplotlib/legend.py:1202:            if self._draggable is not None:\nlib/matplotlib/legend.py:1203:                self._draggable.disconnect()\nlib/matplotlib/legend.py:1204:            self._draggable = None\nlib/matplotlib/legend.py:1205:        return self._draggable\nlib/matplotlib/legend.py:1207:    def get_draggable(self):\nlib/matplotlib/legend.py:1208:        \"\"\"Return ``True`` if the legend is draggable, ``False`` otherwise.\"\"\"\nlib/matplotlib/legend.py:1209:        return self._draggable is not None\n</output>",
+      "timestamp": 1765479124.0440762
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The error suggests the draggable helper (likely `DraggableBase`) retains a reference to the Qt canvas via event connections, making the figure unpicklable. I\u2019ll inspect `lib/matplotlib/offsetbox.py` around `DraggableBase` to see what attributes are stored and how to make them pickling-safe.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/offsetbox.py | sed -n '1450,1705p'\n```",
+      "timestamp": 1765479127.7492208,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg3g0ZAsXc3IIUoOCKqx1v5TNNwK",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The error suggests the draggable helper (likely `DraggableBase`) retains a reference to the Qt canvas via event connections, making the figure unpicklable. I\u2019ll inspect `lib/matplotlib/offsetbox.py` around `DraggableBase` to see what attributes are stored and how to make them pickling-safe.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/offsetbox.py | sed -n '1450,1705p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479124,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 3928,
+            "completion_tokens": 284,
+            "total_tokens": 4212,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 173,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.009296
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1450\t                # Else, use fontsize-based mutation_scale defined above.\n  1451\t            self.arrow_patch.set_mutation_scale(mutation_scale)\n  1452\t\n  1453\t            patchA = self.arrowprops.get(\"patchA\", self.patch)\n  1454\t            self.arrow_patch.set_patchA(patchA)\n  1455\t\n  1456\t    def draw(self, renderer):\n  1457\t        # docstring inherited\n  1458\t        if renderer is not None:\n  1459\t            self._renderer = renderer\n  1460\t        if not self.get_visible() or not self._check_xy(renderer):\n  1461\t            return\n  1462\t        renderer.open_group(self.__class__.__name__, gid=self.get_gid())\n  1463\t        self.update_positions(renderer)\n  1464\t        if self.arrow_patch is not None:\n  1465\t            if self.arrow_patch.figure is None and self.figure is not None:\n  1466\t                self.arrow_patch.figure = self.figure\n  1467\t            self.arrow_patch.draw(renderer)\n  1468\t        self.patch.draw(renderer)\n  1469\t        self.offsetbox.draw(renderer)\n  1470\t        renderer.close_group(self.__class__.__name__)\n  1471\t        self.stale = False\n  1472\t\n  1473\t\n  1474\tclass DraggableBase:\n  1475\t    \"\"\"\n  1476\t    Helper base class for a draggable artist (legend, offsetbox).\n  1477\t\n  1478\t    Derived classes must override the following methods::\n  1479\t\n  1480\t        def save_offset(self):\n  1481\t            '''\n  1482\t            Called when the object is picked for dragging; should save the\n  1483\t            reference position of the artist.\n  1484\t            '''\n  1485\t\n  1486\t        def update_offset(self, dx, dy):\n  1487\t            '''\n  1488\t            Called during the dragging; (*dx*, *dy*) is the pixel offset from\n  1489\t            the point where the mouse drag started.\n  1490\t            '''\n  1491\t\n  1492\t    Optionally, you may override the following method::\n  1493\t\n  1494\t        def finalize_offset(self):\n  1495\t            '''Called when the mouse is released.'''\n  1496\t\n  1497\t    In the current implementation of `.DraggableLegend` and\n  1498\t    `DraggableAnnotation`, `update_offset` places the artists in display\n  1499\t    coordinates, and `finalize_offset` recalculates their position in axes\n  1500\t    coordinate and set a relevant attribute.\n  1501\t    \"\"\"\n  1502\t\n  1503\t    def __init__(self, ref_artist, use_blit=False):\n  1504\t        self.ref_artist = ref_artist\n  1505\t        if not ref_artist.pickable():\n  1506\t            ref_artist.set_picker(True)\n  1507\t        self.got_artist = False\n  1508\t        self.canvas = self.ref_artist.figure.canvas\n  1509\t        self._use_blit = use_blit and self.canvas.supports_blit\n  1510\t        self.cids = [\n  1511\t            self.canvas.callbacks._connect_picklable(\n  1512\t                'pick_event', self.on_pick),\n  1513\t            self.canvas.callbacks._connect_picklable(\n  1514\t                'button_release_event', self.on_release),\n  1515\t        ]\n  1516\t\n  1517\t    def on_motion(self, evt):\n  1518\t        if self._check_still_parented() and self.got_artist:\n  1519\t            dx = evt.x - self.mouse_x\n  1520\t            dy = evt.y - self.mouse_y\n  1521\t            self.update_offset(dx, dy)\n  1522\t            if self._use_blit:\n  1523\t                self.canvas.restore_region(self.background)\n  1524\t                self.ref_artist.draw(\n  1525\t                    self.ref_artist.figure._get_renderer())\n  1526\t                self.canvas.blit()\n  1527\t            else:\n  1528\t                self.canvas.draw()\n  1529\t\n  1530\t    def on_pick(self, evt):\n  1531\t        if self._check_still_parented() and evt.artist == self.ref_artist:\n  1532\t            self.mouse_x = evt.mouseevent.x\n  1533\t            self.mouse_y = evt.mouseevent.y\n  1534\t            self.got_artist = True\n  1535\t            if self._use_blit:\n  1536\t                self.ref_artist.set_animated(True)\n  1537\t                self.canvas.draw()\n  1538\t                self.background = \\\n  1539\t                    self.canvas.copy_from_bbox(self.ref_artist.figure.bbox)\n  1540\t                self.ref_artist.draw(\n  1541\t                    self.ref_artist.figure._get_renderer())\n  1542\t                self.canvas.blit()\n  1543\t            self._c1 = self.canvas.callbacks._connect_picklable(\n  1544\t                \"motion_notify_event\", self.on_motion)\n  1545\t            self.save_offset()\n  1546\t\n  1547\t    def on_release(self, event):\n  1548\t        if self._check_still_parented() and self.got_artist:\n  1549\t            self.finalize_offset()\n  1550\t            self.got_artist = False\n  1551\t            self.canvas.mpl_disconnect(self._c1)\n  1552\t\n  1553\t            if self._use_blit:\n  1554\t                self.ref_artist.set_animated(False)\n  1555\t\n  1556\t    def _check_still_parented(self):\n  1557\t        if self.ref_artist.figure is None:\n  1558\t            self.disconnect()\n  1559\t            return False\n  1560\t        else:\n  1561\t            return True\n  1562\t\n  1563\t    def disconnect(self):\n  1564\t        \"\"\"Disconnect the callbacks.\"\"\"\n  1565\t        for cid in self.cids:\n  1566\t            self.canvas.mpl_disconnect(cid)\n  1567\t        try:\n  1568\t            c1 = self._c1\n  1569\t        except AttributeError:\n  1570\t            pass\n  1571\t        else:\n  1572\t            self.canvas.mpl_disconnect(c1)\n  1573\t\n  1574\t    def save_offset(self):\n  1575\t        pass\n  1576\t\n  1577\t    def update_offset(self, dx, dy):\n  1578\t        pass\n  1579\t\n  1580\t    def finalize_offset(self):\n  1581\t        pass\n  1582\t\n  1583\t\n  1584\tclass DraggableOffsetBox(DraggableBase):\n  1585\t    def __init__(self, ref_artist, offsetbox, use_blit=False):\n  1586\t        super().__init__(ref_artist, use_blit=use_blit)\n  1587\t        self.offsetbox = offsetbox\n  1588\t\n  1589\t    def save_offset(self):\n  1590\t        offsetbox = self.offsetbox\n  1591\t        renderer = offsetbox.figure._get_renderer()\n  1592\t        offset = offsetbox.get_offset(offsetbox.get_bbox(renderer), renderer)\n  1593\t        self.offsetbox_x, self.offsetbox_y = offset\n  1594\t        self.offsetbox.set_offset(offset)\n  1595\t\n  1596\t    def update_offset(self, dx, dy):\n  1597\t        loc_in_canvas = self.offsetbox_x + dx, self.offsetbox_y + dy\n  1598\t        self.offsetbox.set_offset(loc_in_canvas)\n  1599\t\n  1600\t    def get_loc_in_canvas(self):\n  1601\t        offsetbox = self.offsetbox\n  1602\t        renderer = offsetbox.figure._get_renderer()\n  1603\t        bbox = offsetbox.get_bbox(renderer)\n  1604\t        ox, oy = offsetbox._offset\n  1605\t        loc_in_canvas = (ox + bbox.x0, oy + bbox.y0)\n  1606\t        return loc_in_canvas\n  1607\t\n  1608\t\n  1609\tclass DraggableAnnotation(DraggableBase):\n  1610\t    def __init__(self, annotation, use_blit=False):\n  1611\t        super().__init__(annotation, use_blit=use_blit)\n  1612\t        self.annotation = annotation\n  1613\t\n  1614\t    def save_offset(self):\n  1615\t        ann = self.annotation\n  1616\t        self.ox, self.oy = ann.get_transform().transform(ann.xyann)\n  1617\t\n  1618\t    def update_offset(self, dx, dy):\n  1619\t        ann = self.annotation\n  1620\t        ann.xyann = ann.get_transform().inverted().transform(\n  1621\t            (self.ox + dx, self.oy + dy))\n</output>",
+      "timestamp": 1765479128.0249257
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now that I\u2019ve found `DraggableBase` in `offsetbox.py`, I want to see whether `Figure` or `Legend` already have custom pickling behavior that excludes canvases, and how draggable state is stored. I\u2019ll inspect the relevant parts of `legend.py` where `_draggable` is managed.\n```bash\ncd /testbed && nl -ba lib/matplotlib/legend.py | sed -n '1,140p'\n```\n",
+      "timestamp": 1765479174.2140262,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg3kf9WLGSldQ8FMMn9bYGzUtRgA",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now that I\u2019ve found `DraggableBase` in `offsetbox.py`, I want to see whether `Figure` or `Legend` already have custom pickling behavior that excludes canvases, and how draggable state is stored. I\u2019ll inspect the relevant parts of `legend.py` where `_draggable` is managed.\n```bash\ncd /testbed && nl -ba lib/matplotlib/legend.py | sed -n '1,140p'\n```\n",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479128,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6033,
+            "completion_tokens": 2125,
+            "total_tokens": 8158,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2009,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.038683749999999996
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n     1\t\"\"\"\n     2\tThe legend module defines the Legend class, which is responsible for\n     3\tdrawing legends associated with axes and/or figures.\n     4\t\n     5\t.. important::\n     6\t\n     7\t    It is unlikely that you would ever create a Legend instance manually.\n     8\t    Most users would normally create a legend via the `~.Axes.legend`\n     9\t    function. For more details on legends there is also a :doc:`legend guide\n    10\t    </tutorials/intermediate/legend_guide>`.\n    11\t\n    12\tThe `Legend` class is a container of legend handles and legend texts.\n    13\t\n    14\tThe legend handler map specifies how to create legend handles from artists\n    15\t(lines, patches, etc.) in the axes or figures. Default legend handlers are\n    16\tdefined in the :mod:`~matplotlib.legend_handler` module. While not all artist\n    17\ttypes are covered by the default legend handlers, custom legend handlers can be\n    18\tdefined to support arbitrary objects.\n    19\t\n    20\tSee the :doc:`legend guide </tutorials/intermediate/legend_guide>` for more\n    21\tinformation.\n    22\t\"\"\"\n    23\t\n    24\timport itertools\n    25\timport logging\n    26\timport time\n    27\t\n    28\timport numpy as np\n    29\t\n    30\timport matplotlib as mpl\n    31\tfrom matplotlib import _api, _docstring, colors, offsetbox\n    32\tfrom matplotlib.artist import Artist, allow_rasterization\n    33\tfrom matplotlib.cbook import silent_list\n    34\tfrom matplotlib.font_manager import FontProperties\n    35\tfrom matplotlib.lines import Line2D\n    36\tfrom matplotlib.patches import (Patch, Rectangle, Shadow, FancyBboxPatch,\n    37\t                                StepPatch)\n    38\tfrom matplotlib.collections import (\n    39\t    Collection, CircleCollection, LineCollection, PathCollection,\n    40\t    PolyCollection, RegularPolyCollection)\n    41\tfrom matplotlib.text import Text\n    42\tfrom matplotlib.transforms import Bbox, BboxBase, TransformedBbox\n    43\tfrom matplotlib.transforms import BboxTransformTo, BboxTransformFrom\n    44\tfrom matplotlib.offsetbox import (\n    45\t    AnchoredOffsetbox, DraggableOffsetBox,\n    46\t    HPacker, VPacker,\n    47\t    DrawingArea, TextArea,\n    48\t)\n    49\tfrom matplotlib.container import ErrorbarContainer, BarContainer, StemContainer\n    50\tfrom . import legend_handler\n    51\t\n    52\t\n    53\tclass DraggableLegend(DraggableOffsetBox):\n    54\t    def __init__(self, legend, use_blit=False, update=\"loc\"):\n    55\t        \"\"\"\n    56\t        Wrapper around a `.Legend` to support mouse dragging.\n    57\t\n    58\t        Parameters\n    59\t        ----------\n    60\t        legend : `.Legend`\n    61\t            The `.Legend` instance to wrap.\n    62\t        use_blit : bool, optional\n    63\t            Use blitting for faster image composition. For details see\n    64\t            :ref:`func-animation`.\n    65\t        update : {'loc', 'bbox'}, optional\n    66\t            If \"loc\", update the *loc* parameter of the legend upon finalizing.\n    67\t            If \"bbox\", update the *bbox_to_anchor* parameter.\n    68\t        \"\"\"\n    69\t        self.legend = legend\n    70\t\n    71\t        _api.check_in_list([\"loc\", \"bbox\"], update=update)\n    72\t        self._update = update\n    73\t\n    74\t        super().__init__(legend, legend._legend_box, use_blit=use_blit)\n    75\t\n    76\t    def finalize_offset(self):\n    77\t        if self._update == \"loc\":\n    78\t            self._update_loc(self.get_loc_in_canvas())\n    79\t        elif self._update == \"bbox\":\n    80\t            self._bbox_to_anchor(self.get_loc_in_canvas())\n    81\t\n    82\t    def _update_loc(self, loc_in_canvas):\n    83\t        bbox = self.legend.get_bbox_to_anchor()\n    84\t        # if bbox has zero width or height, the transformation is\n    85\t        # ill-defined. Fall back to the default bbox_to_anchor.\n    86\t        if bbox.width == 0 or bbox.height == 0:\n    87\t            self.legend.set_bbox_to_anchor(None)\n    88\t            bbox = self.legend.get_bbox_to_anchor()\n    89\t        _bbox_transform = BboxTransformFrom(bbox)\n    90\t        self.legend._loc = tuple(_bbox_transform.transform(loc_in_canvas))\n    91\t\n    92\t    def _update_bbox_to_anchor(self, loc_in_canvas):\n    93\t        loc_in_bbox = self.legend.axes.transAxes.transform(loc_in_canvas)\n    94\t        self.legend.set_bbox_to_anchor(loc_in_bbox)\n    95\t\n    96\t\n    97\t_legend_kw_doc_base = \"\"\"\n    98\tbbox_to_anchor : `.BboxBase`, 2-tuple, or 4-tuple of floats\n    99\t    Box that is used to position the legend in conjunction with *loc*.\n   100\t    Defaults to `axes.bbox` (if called as a method to `.Axes.legend`) or\n   101\t    `figure.bbox` (if `.Figure.legend`).  This argument allows arbitrary\n   102\t    placement of the legend.\n   103\t\n   104\t    Bbox coordinates are interpreted in the coordinate system given by\n   105\t    *bbox_transform*, with the default transform\n   106\t    Axes or Figure coordinates, depending on which ``legend`` is called.\n   107\t\n   108\t    If a 4-tuple or `.BboxBase` is given, then it specifies the bbox\n   109\t    ``(x, y, width, height)`` that the legend is placed in.\n   110\t    To put the legend in the best location in the bottom right\n   111\t    quadrant of the axes (or figure)::\n   112\t\n   113\t        loc='best', bbox_to_anchor=(0.5, 0., 0.5, 0.5)\n   114\t\n   115\t    A 2-tuple ``(x, y)`` places the corner of the legend specified by *loc* at\n   116\t    x, y.  For example, to put the legend's upper right-hand corner in the\n   117\t    center of the axes (or figure) the following keywords can be used::\n   118\t\n   119\t        loc='upper right', bbox_to_anchor=(0.5, 0.5)\n   120\t\n   121\tncols : int, default: 1\n   122\t    The number of columns that the legend has.\n   123\t\n   124\t    For backward compatibility, the spelling *ncol* is also supported\n   125\t    but it is discouraged. If both are given, *ncols* takes precedence.\n   126\t\n   127\tprop : None or `matplotlib.font_manager.FontProperties` or dict\n   128\t    The font properties of the legend. If None (default), the current\n   129\t    :data:`matplotlib.rcParams` will be used.\n   130\t\n   131\tfontsize : int or {'xx-small', 'x-small', 'small', 'medium', 'large', \\\n   132\t'x-large', 'xx-large'}\n   133\t    The font size of the legend. If the value is numeric the size will be the\n   134\t    absolute font size in points. String values are relative to the current\n   135\t    default font size. This argument is only used if *prop* is not specified.\n   136\t\n   137\tlabelcolor : str or list, default: :rc:`legend.labelcolor`\n   138\t    The color of the text in the legend. Either a valid color string\n   139\t    (for example, 'red'), or a list of color strings. The labelcolor can\n   140\t    also be made to match the color of the line or marker using 'linecolor',\n</output>",
+      "timestamp": 1765479174.4272194
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The draggable helper stores `self.canvas = ref_artist.figure.canvas`, which becomes a direct reference to a backend canvas (e.g., QtAgg) and causes pickling to fail. I need to inspect how `Figure` handles pickling/unpickling (likely dropping its own canvas) so I can make `DraggableBase` exclude and later restore its canvas/event connections safely.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def __getstate__|def __setstate__\" lib/matplotlib/figure.py lib/matplotlib/backend_bases.py lib/matplotlib/artist.py | head -n 50\n```",
+      "timestamp": 1765479204.2597337,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg4UZACsFksmzH9BWEgUsQ6Bvqnr",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The draggable helper stores `self.canvas = ref_artist.figure.canvas`, which becomes a direct reference to a backend canvas (e.g., QtAgg) and causes pickling to fail. I need to inspect how `Figure` handles pickling/unpickling (likely dropping its own canvas) so I can make `DraggableBase` exclude and later restore its canvas/event connections safely.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def __getstate__|def __setstate__\" lib/matplotlib/figure.py lib/matplotlib/backend_bases.py lib/matplotlib/artist.py | head -n 50\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479174,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 7948,
+            "completion_tokens": 1295,
+            "total_tokens": 9243,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1147,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.029967
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765479204.6956408
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: My targeted search didn\u2019t find any `__getstate__`/`__setstate__` methods in the files I guessed, so I\u2019ll broaden the search across the Matplotlib library to find existing pickling hooks and patterns that I can follow for making draggable helpers picklable.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def __getstate__\\|def __setstate__\\|__reduce__\" lib/matplotlib | head -n 80\n```",
+      "timestamp": 1765479208.7370503,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg4yjoceNzLUC6mI0LymNYzDslm6",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: My targeted search didn\u2019t find any `__getstate__`/`__setstate__` methods in the files I guessed, so I\u2019ll broaden the search across the Matplotlib library to find existing pickling hooks and patterns that I can follow for making draggable helpers picklable.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def __getstate__\\|def __setstate__\\|__reduce__\" lib/matplotlib | head -n 80\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479204,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8111,
+            "completion_tokens": 195,
+            "total_tokens": 8306,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 78,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0029886500000000002
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nlib/matplotlib/backends/backend_agg.py:92:    def __getstate__(self):\nlib/matplotlib/backends/backend_agg.py:97:    def __setstate__(self, state):\nlib/matplotlib/transforms.py:132:    def __getstate__(self):\nlib/matplotlib/transforms.py:137:    def __setstate__(self, data_dict):\nlib/matplotlib/spines.py:545:    def __getstate__(self):\nlib/matplotlib/spines.py:548:    def __setstate__(self, state):\nlib/matplotlib/contour.py:907:    def __getstate__(self):\nlib/matplotlib/cbook.py:183:    def __getstate__(self):\nlib/matplotlib/cbook.py:195:    def __setstate__(self, state):\nlib/matplotlib/cbook.py:2216:            def __reduce__(self):\nlib/matplotlib/dates.py:1114:    def __setstate__(self, state):\nlib/matplotlib/text.py:235:    def __getstate__(self):\nlib/matplotlib/figure.py:3159:    def __getstate__(self):\nlib/matplotlib/figure.py:3179:    def __setstate__(self, state):\nlib/matplotlib/axes/_base.py:227:    def __getstate__(self):\nlib/matplotlib/axes/_base.py:231:    def __setstate__(self, state):\nlib/matplotlib/axes/_base.py:748:    def __getstate__(self):\nlib/matplotlib/axes/_base.py:758:    def __setstate__(self, state):\nlib/matplotlib/artist.py:216:    def __getstate__(self):\nlib/matplotlib/colors.py:1653:        def __reduce__(self):\nlib/matplotlib/image.py:283:    def __getstate__(self):\n</output>",
+      "timestamp": 1765479209.123058
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I found that `Figure` already implements custom pickling logic; I need to read `Figure.__getstate__`/`__setstate__` to understand how canvases are stripped/restored during pickling. That will guide how to adjust draggable helpers so they don\u2019t keep an unpicklable canvas reference.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/figure.py | sed -n '3125,3225p'\n```",
+      "timestamp": 1765479224.4008257,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg55nbeO7qh1DjR1CCzBE1epFANm",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I found that `Figure` already implements custom pickling logic; I need to read `Figure.__getstate__`/`__setstate__` to understand how canvases are stripped/restored during pickling. That will guide how to adjust draggable helpers so they don\u2019t keep an unpicklable canvas reference.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/figure.py | sed -n '3125,3225p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479211,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8654,
+            "completion_tokens": 392,
+            "total_tokens": 9046,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 283,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0191065
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  3125\t                try:\n  3126\t                    self.get_layout_engine().execute(self)\n  3127\t                except ValueError:\n  3128\t                    pass\n  3129\t                    # ValueError can occur when resizing a window.\n  3130\t\n  3131\t            self.patch.draw(renderer)\n  3132\t            mimage._draw_list_compositing_images(\n  3133\t                renderer, self, artists, self.suppressComposite)\n  3134\t\n  3135\t            for sfig in self.subfigs:\n  3136\t                sfig.draw(renderer)\n  3137\t\n  3138\t            renderer.close_group('figure')\n  3139\t        finally:\n  3140\t            self.stale = False\n  3141\t\n  3142\t        DrawEvent(\"draw_event\", self.canvas, renderer)._process()\n  3143\t\n  3144\t    def draw_without_rendering(self):\n  3145\t        \"\"\"\n  3146\t        Draw the figure with no output.  Useful to get the final size of\n  3147\t        artists that require a draw before their size is known (e.g. text).\n  3148\t        \"\"\"\n  3149\t        renderer = _get_renderer(self)\n  3150\t        with renderer._draw_disabled():\n  3151\t            self.draw(renderer)\n  3152\t\n  3153\t    def draw_artist(self, a):\n  3154\t        \"\"\"\n  3155\t        Draw `.Artist` *a* only.\n  3156\t        \"\"\"\n  3157\t        a.draw(self.canvas.get_renderer())\n  3158\t\n  3159\t    def __getstate__(self):\n  3160\t        state = super().__getstate__()\n  3161\t\n  3162\t        # The canvas cannot currently be pickled, but this has the benefit\n  3163\t        # of meaning that a figure can be detached from one canvas, and\n  3164\t        # re-attached to another.\n  3165\t        state.pop(\"canvas\")\n  3166\t\n  3167\t        # discard any changes to the dpi due to pixel ratio changes\n  3168\t        state[\"_dpi\"] = state.get('_original_dpi', state['_dpi'])\n  3169\t\n  3170\t        # add version information to the state\n  3171\t        state['__mpl_version__'] = mpl.__version__\n  3172\t\n  3173\t        # check whether the figure manager (if any) is registered with pyplot\n  3174\t        from matplotlib import _pylab_helpers\n  3175\t        if self.canvas.manager in _pylab_helpers.Gcf.figs.values():\n  3176\t            state['_restore_to_pylab'] = True\n  3177\t        return state\n  3178\t\n  3179\t    def __setstate__(self, state):\n  3180\t        version = state.pop('__mpl_version__')\n  3181\t        restore_to_pylab = state.pop('_restore_to_pylab', False)\n  3182\t\n  3183\t        if version != mpl.__version__:\n  3184\t            _api.warn_external(\n  3185\t                f\"This figure was saved with matplotlib version {version} and \"\n  3186\t                f\"is unlikely to function correctly.\")\n  3187\t\n  3188\t        self.__dict__ = state\n  3189\t\n  3190\t        # re-initialise some of the unstored state information\n  3191\t        FigureCanvasBase(self)  # Set self.canvas.\n  3192\t\n  3193\t        if restore_to_pylab:\n  3194\t            # lazy import to avoid circularity\n  3195\t            import matplotlib.pyplot as plt\n  3196\t            import matplotlib._pylab_helpers as pylab_helpers\n  3197\t            allnums = plt.get_fignums()\n  3198\t            num = max(allnums) + 1 if allnums else 1\n  3199\t            backend = plt._get_backend_mod()\n  3200\t            mgr = backend.new_figure_manager_given_figure(num, self)\n  3201\t            pylab_helpers.Gcf._set_new_active_manager(mgr)\n  3202\t            plt.draw_if_interactive()\n  3203\t\n  3204\t        self.stale = True\n  3205\t\n  3206\t    def add_axobserver(self, func):\n  3207\t        \"\"\"Whenever the Axes state change, ``func(self)`` will be called.\"\"\"\n  3208\t        # Connect a wrapper lambda and not func itself, to avoid it being\n  3209\t        # weakref-collected.\n  3210\t        self._axobservers.connect(\"_axes_change_event\", lambda arg: func(arg))\n  3211\t\n  3212\t    def savefig(self, fname, *, transparent=None, **kwargs):\n  3213\t        \"\"\"\n  3214\t        Save the current figure.\n  3215\t\n  3216\t        Call signature::\n  3217\t\n  3218\t          savefig(fname, *, dpi='figure', format=None, metadata=None,\n  3219\t                  bbox_inches=None, pad_inches=0.1,\n  3220\t                  facecolor='auto', edgecolor='auto',\n  3221\t                  backend=None, **kwargs\n  3222\t                 )\n  3223\t\n  3224\t        The available output formats depend on the backend being used.\n  3225\t\n</output>",
+      "timestamp": 1765479224.6563706
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019m going to implement the fix by making `DraggableBase` explicitly exclude the canvas and live callback connection ids from its pickled state, then reconnect to the new figure canvas on unpickling. First, I\u2019ll inspect where `_connect_picklable` is defined to ensure the reconnection approach is correct.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def _connect_picklable\" lib/matplotlib | head -n 40\n```",
+      "timestamp": 1765479263.5223384,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg5IIDbySXUvlRvXm64PmBrGyAsQ",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019m going to implement the fix by making `DraggableBase` explicitly exclude the canvas and live callback connection ids from its pickled state, then reconnect to the new figure canvas on unpickling. First, I\u2019ll inspect where `_connect_picklable` is defined to ensure the reconnection approach is correct.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def _connect_picklable\" lib/matplotlib | head -n 40\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479224,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 9966,
+            "completion_tokens": 2546,
+            "total_tokens": 12512,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2433,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.05150250000000001
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nlib/matplotlib/cbook.py:219:    def _connect_picklable(self, signal, func):\n</output>",
+      "timestamp": 1765479263.8148894
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to read the `_connect_picklable` implementation to understand how it stores callbacks and whether it already supports pickling; this will tell me which parts of DraggableBase state should be discarded and recreated on unpickle.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/cbook.py | sed -n '150,270p'\n```",
+      "timestamp": 1765479265.851307,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg5wbeX27FFvCQbIgJvde45fOr3h",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to read the `_connect_picklable` implementation to understand how it stores callbacks and whether it already supports pickling; this will tell me which parts of DraggableBase state should be discarded and recreated on unpickle.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/cbook.py | sed -n '150,270p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479264,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 10117,
+            "completion_tokens": 82,
+            "total_tokens": 10199,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00655515
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   150\t\n   151\t    Parameters\n   152\t    ----------\n   153\t    exception_handler : callable, optional\n   154\t       If not None, *exception_handler* must be a function that takes an\n   155\t       `Exception` as single parameter.  It gets called with any `Exception`\n   156\t       raised by the callbacks during `CallbackRegistry.process`, and may\n   157\t       either re-raise the exception or handle it in another manner.\n   158\t\n   159\t       The default handler prints the exception (with `traceback.print_exc`) if\n   160\t       an interactive event loop is running; it re-raises the exception if no\n   161\t       interactive event loop is running.\n   162\t\n   163\t    signals : list, optional\n   164\t        If not None, *signals* is a list of signals that this registry handles:\n   165\t        attempting to `process` or to `connect` to a signal not in the list\n   166\t        throws a `ValueError`.  The default, None, does not restrict the\n   167\t        handled signals.\n   168\t    \"\"\"\n   169\t\n   170\t    # We maintain two mappings:\n   171\t    #   callbacks: signal -> {cid -> weakref-to-callback}\n   172\t    #   _func_cid_map: signal -> {weakref-to-callback -> cid}\n   173\t\n   174\t    def __init__(self, exception_handler=_exception_printer, *, signals=None):\n   175\t        self._signals = None if signals is None else list(signals)  # Copy it.\n   176\t        self.exception_handler = exception_handler\n   177\t        self.callbacks = {}\n   178\t        self._cid_gen = itertools.count()\n   179\t        self._func_cid_map = {}\n   180\t        # A hidden variable that marks cids that need to be pickled.\n   181\t        self._pickled_cids = set()\n   182\t\n   183\t    def __getstate__(self):\n   184\t        return {\n   185\t            **vars(self),\n   186\t            # In general, callbacks may not be pickled, so we just drop them,\n   187\t            # unless directed otherwise by self._pickled_cids.\n   188\t            \"callbacks\": {s: {cid: proxy() for cid, proxy in d.items()\n   189\t                              if cid in self._pickled_cids}\n   190\t                          for s, d in self.callbacks.items()},\n   191\t            # It is simpler to reconstruct this from callbacks in __setstate__.\n   192\t            \"_func_cid_map\": None,\n   193\t        }\n   194\t\n   195\t    def __setstate__(self, state):\n   196\t        vars(self).update(state)\n   197\t        self.callbacks = {\n   198\t            s: {cid: _weak_or_strong_ref(func, self._remove_proxy)\n   199\t                for cid, func in d.items()}\n   200\t            for s, d in self.callbacks.items()}\n   201\t        self._func_cid_map = {\n   202\t            s: {proxy: cid for cid, proxy in d.items()}\n   203\t            for s, d in self.callbacks.items()}\n   204\t\n   205\t    def connect(self, signal, func):\n   206\t        \"\"\"Register *func* to be called when signal *signal* is generated.\"\"\"\n   207\t        if self._signals is not None:\n   208\t            _api.check_in_list(self._signals, signal=signal)\n   209\t        self._func_cid_map.setdefault(signal, {})\n   210\t        proxy = _weak_or_strong_ref(func, self._remove_proxy)\n   211\t        if proxy in self._func_cid_map[signal]:\n   212\t            return self._func_cid_map[signal][proxy]\n   213\t        cid = next(self._cid_gen)\n   214\t        self._func_cid_map[signal][proxy] = cid\n   215\t        self.callbacks.setdefault(signal, {})\n   216\t        self.callbacks[signal][cid] = proxy\n   217\t        return cid\n   218\t\n   219\t    def _connect_picklable(self, signal, func):\n   220\t        \"\"\"\n   221\t        Like `.connect`, but the callback is kept when pickling/unpickling.\n   222\t\n   223\t        Currently internal-use only.\n   224\t        \"\"\"\n   225\t        cid = self.connect(signal, func)\n   226\t        self._pickled_cids.add(cid)\n   227\t        return cid\n   228\t\n   229\t    # Keep a reference to sys.is_finalizing, as sys may have been cleared out\n   230\t    # at that point.\n   231\t    def _remove_proxy(self, proxy, *, _is_finalizing=sys.is_finalizing):\n   232\t        if _is_finalizing():\n   233\t            # Weakrefs can't be properly torn down at that point anymore.\n   234\t            return\n   235\t        for signal, proxy_to_cid in list(self._func_cid_map.items()):\n   236\t            cid = proxy_to_cid.pop(proxy, None)\n   237\t            if cid is not None:\n   238\t                del self.callbacks[signal][cid]\n   239\t                self._pickled_cids.discard(cid)\n   240\t                break\n   241\t        else:\n   242\t            # Not found\n   243\t            return\n   244\t        # Clean up empty dicts\n   245\t        if len(self.callbacks[signal]) == 0:\n   246\t            del self.callbacks[signal]\n   247\t            del self._func_cid_map[signal]\n   248\t\n   249\t    def disconnect(self, cid):\n   250\t        \"\"\"\n   251\t        Disconnect the callback registered with callback id *cid*.\n   252\t\n   253\t        No error is raised if such a callback does not exist.\n   254\t        \"\"\"\n   255\t        self._pickled_cids.discard(cid)\n   256\t        # Clean up callbacks\n   257\t        for signal, cid_to_proxy in list(self.callbacks.items()):\n   258\t            proxy = cid_to_proxy.pop(cid, None)\n   259\t            if proxy is not None:\n   260\t                break\n   261\t        else:\n   262\t            # Not found\n   263\t            return\n   264\t\n   265\t        proxy_to_cid = self._func_cid_map[signal]\n   266\t        for current_proxy, current_cid in list(proxy_to_cid.items()):\n   267\t            if current_cid == cid:\n   268\t                assert proxy is current_proxy\n   269\t                del proxy_to_cid[current_proxy]\n   270\t        # Clean up empty dicts\n</output>",
+      "timestamp": 1765479266.1367133
+    },
+    {
+      "role": "assistant",
+      "content": "Need to follow instructions: respond with THOUGHT and a command. We'll issue next command to inspect artist pickling.\nTHOUGHT: To implement a robust fix, I need to understand Matplotlib\u2019s existing pickling patterns for Artists (what gets excluded/rebuilt). I\u2019ll inspect `Artist.__getstate__` / `__setstate__` to see how non-picklable runtime state is handled, which will guide adding similar logic to draggable helpers.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/artist.py | sed -n '160,280p'\n```",
+      "timestamp": 1765479320.6920161,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg5yvKmdrduSG6zE9CGhonNp4O4s",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "Need to follow instructions: respond with THOUGHT and a command. We'll issue next command to inspect artist pickling.\nTHOUGHT: To implement a robust fix, I need to understand Matplotlib\u2019s existing pickling patterns for Artists (what gets excluded/rebuilt). I\u2019ll inspect `Artist.__getstate__` / `__setstate__` to see how non-picklable runtime state is handled, which will guide adding similar logic to draggable helpers.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/artist.py | sed -n '160,280p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479266,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 11680,
+            "completion_tokens": 2625,
+            "total_tokens": 14305,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2486,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 9984
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.039519200000000004
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   160\t    def _update_set_signature_and_docstring(cls):\n   161\t        \"\"\"\n   162\t        Update the signature of the set function to list all properties\n   163\t        as keyword arguments.\n   164\t\n   165\t        Property aliases are not listed in the signature for brevity, but\n   166\t        are still accepted as keyword arguments.\n   167\t        \"\"\"\n   168\t        cls.set.__signature__ = Signature(\n   169\t            [Parameter(\"self\", Parameter.POSITIONAL_OR_KEYWORD),\n   170\t             *[Parameter(prop, Parameter.KEYWORD_ONLY, default=_UNSET)\n   171\t               for prop in ArtistInspector(cls).get_setters()\n   172\t               if prop not in Artist._PROPERTIES_EXCLUDED_FROM_SET]])\n   173\t        cls.set._autogenerated_signature = True\n   174\t\n   175\t        cls.set.__doc__ = (\n   176\t            \"Set multiple properties at once.\\n\\n\"\n   177\t            \"Supported properties are\\n\\n\"\n   178\t            + kwdoc(cls))\n   179\t\n   180\t    def __init__(self):\n   181\t        self._stale = True\n   182\t        self.stale_callback = None\n   183\t        self._axes = None\n   184\t        self.figure = None\n   185\t\n   186\t        self._transform = None\n   187\t        self._transformSet = False\n   188\t        self._visible = True\n   189\t        self._animated = False\n   190\t        self._alpha = None\n   191\t        self.clipbox = None\n   192\t        self._clippath = None\n   193\t        self._clipon = True\n   194\t        self._label = ''\n   195\t        self._picker = None\n   196\t        self._rasterized = False\n   197\t        self._agg_filter = None\n   198\t        # Normally, artist classes need to be queried for mouseover info if and\n   199\t        # only if they override get_cursor_data.\n   200\t        self._mouseover = type(self).get_cursor_data != Artist.get_cursor_data\n   201\t        self._callbacks = cbook.CallbackRegistry(signals=[\"pchanged\"])\n   202\t        try:\n   203\t            self.axes = None\n   204\t        except AttributeError:\n   205\t            # Handle self.axes as a read-only property, as in Figure.\n   206\t            pass\n   207\t        self._remove_method = None\n   208\t        self._url = None\n   209\t        self._gid = None\n   210\t        self._snap = None\n   211\t        self._sketch = mpl.rcParams['path.sketch']\n   212\t        self._path_effects = mpl.rcParams['path.effects']\n   213\t        self._sticky_edges = _XYPair([], [])\n   214\t        self._in_layout = True\n   215\t\n   216\t    def __getstate__(self):\n   217\t        d = self.__dict__.copy()\n   218\t        # remove the unpicklable remove method, this will get re-added on load\n   219\t        # (by the Axes) if the artist lives on an Axes.\n   220\t        d['stale_callback'] = None\n   221\t        return d\n   222\t\n   223\t    def remove(self):\n   224\t        \"\"\"\n   225\t        Remove the artist from the figure if possible.\n   226\t\n   227\t        The effect will not be visible until the figure is redrawn, e.g.,\n   228\t        with `.FigureCanvasBase.draw_idle`.  Call `~.axes.Axes.relim` to\n   229\t        update the axes limits if desired.\n   230\t\n   231\t        Note: `~.axes.Axes.relim` will not see collections even if the\n   232\t        collection was added to the axes with *autolim* = True.\n   233\t\n   234\t        Note: there is no support for removing the artist's legend entry.\n   235\t        \"\"\"\n   236\t\n   237\t        # There is no method to set the callback.  Instead, the parent should\n   238\t        # set the _remove_method attribute directly.  This would be a\n   239\t        # protected attribute if Python supported that sort of thing.  The\n   240\t        # callback has one parameter, which is the child to be removed.\n   241\t        if self._remove_method is not None:\n   242\t            self._remove_method(self)\n   243\t            # clear stale callback\n   244\t            self.stale_callback = None\n   245\t            _ax_flag = False\n   246\t            if hasattr(self, 'axes') and self.axes:\n   247\t                # remove from the mouse hit list\n   248\t                self.axes._mouseover_set.discard(self)\n   249\t                self.axes.stale = True\n   250\t                self.axes = None  # decouple the artist from the Axes\n   251\t                _ax_flag = True\n   252\t\n   253\t            if self.figure:\n   254\t                self.figure = None\n   255\t                if not _ax_flag:\n   256\t                    self.figure = True\n   257\t\n   258\t        else:\n   259\t            raise NotImplementedError('cannot remove artist')\n   260\t        # TODO: the fix for the collections relim problem is to move the\n   261\t        # limits calculation into the artist itself, including the property of\n   262\t        # whether or not the artist should affect the limits.  Then there will\n   263\t        # be no distinction between axes.add_line, axes.add_patch, etc.\n   264\t        # TODO: add legend support\n   265\t\n   266\t    def have_units(self):\n   267\t        \"\"\"Return whether units are set on any axis.\"\"\"\n   268\t        ax = self.axes\n   269\t        return ax and any(axis.have_units() for axis in ax._axis_map.values())\n   270\t\n   271\t    def convert_xunits(self, x):\n   272\t        \"\"\"\n   273\t        Convert *x* using the unit type of the xaxis.\n   274\t\n   275\t        If the artist is not contained in an Axes or if the xaxis does not\n   276\t        have units, *x* itself is returned.\n   277\t        \"\"\"\n   278\t        ax = getattr(self, 'axes', None)\n   279\t        if ax is None or ax.xaxis is None:\n   280\t            return x\n</output>",
+      "timestamp": 1765479321.0725837
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to see how annotations/text handle pickling of their `_draggable` helper today. If Text/Annotation already implements custom `__getstate__` logic, it may provide the intended pattern (e.g., dropping transient helper objects). I\u2019ll inspect `lib/matplotlib/text.py` around its `__getstate__` and draggable code.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/text.py | sed -n '200,280p'\n```",
+      "timestamp": 1765479358.3821242,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg6rKwjVejuK7wjViXpECGXOC0hy",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to see how annotations/text handle pickling of their `_draggable` helper today. If Text/Annotation already implements custom `__getstate__` logic, it may provide the intended pattern (e.g., dropping transient helper objects). I\u2019ll inspect `lib/matplotlib/text.py` around its `__getstate__` and draggable code.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/text.py | sed -n '200,280p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479321,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 13246,
+            "completion_tokens": 1842,
+            "total_tokens": 15088,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1729,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0350889
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   200\t    ):\n   201\t        self.set_text(text)\n   202\t        self.set_color(\n   203\t            color if color is not None else mpl.rcParams[\"text.color\"])\n   204\t        self.set_fontproperties(fontproperties)\n   205\t        self.set_usetex(usetex)\n   206\t        self.set_parse_math(parse_math if parse_math is not None else\n   207\t                            mpl.rcParams['text.parse_math'])\n   208\t        self.set_wrap(wrap)\n   209\t        self.set_verticalalignment(verticalalignment)\n   210\t        self.set_horizontalalignment(horizontalalignment)\n   211\t        self._multialignment = multialignment\n   212\t        self.set_rotation(rotation)\n   213\t        self._transform_rotates_text = transform_rotates_text\n   214\t        self._bbox_patch = None  # a FancyBboxPatch instance\n   215\t        self._renderer = None\n   216\t        if linespacing is None:\n   217\t            linespacing = 1.2  # Maybe use rcParam later.\n   218\t        self.set_linespacing(linespacing)\n   219\t        self.set_rotation_mode(rotation_mode)\n   220\t\n   221\t    def update(self, kwargs):\n   222\t        # docstring inherited\n   223\t        kwargs = cbook.normalize_kwargs(kwargs, Text)\n   224\t        sentinel = object()  # bbox can be None, so use another sentinel.\n   225\t        # Update fontproperties first, as it has lowest priority.\n   226\t        fontproperties = kwargs.pop(\"fontproperties\", sentinel)\n   227\t        if fontproperties is not sentinel:\n   228\t            self.set_fontproperties(fontproperties)\n   229\t        # Update bbox last, as it depends on font properties.\n   230\t        bbox = kwargs.pop(\"bbox\", sentinel)\n   231\t        super().update(kwargs)\n   232\t        if bbox is not sentinel:\n   233\t            self.set_bbox(bbox)\n   234\t\n   235\t    def __getstate__(self):\n   236\t        d = super().__getstate__()\n   237\t        # remove the cached _renderer (if it exists)\n   238\t        d['_renderer'] = None\n   239\t        return d\n   240\t\n   241\t    def contains(self, mouseevent):\n   242\t        \"\"\"\n   243\t        Return whether the mouse event occurred inside the axis-aligned\n   244\t        bounding-box of the text.\n   245\t        \"\"\"\n   246\t        inside, info = self._default_contains(mouseevent)\n   247\t        if inside is not None:\n   248\t            return inside, info\n   249\t\n   250\t        if not self.get_visible() or self._renderer is None:\n   251\t            return False, {}\n   252\t\n   253\t        # Explicitly use Text.get_window_extent(self) and not\n   254\t        # self.get_window_extent() so that Annotation.contains does not\n   255\t        # accidentally cover the entire annotation bounding box.\n   256\t        bbox = Text.get_window_extent(self)\n   257\t        inside = (bbox.x0 <= mouseevent.x <= bbox.x1\n   258\t                  and bbox.y0 <= mouseevent.y <= bbox.y1)\n   259\t\n   260\t        cattr = {}\n   261\t        # if the text has a surrounding patch, also check containment for it,\n   262\t        # and merge the results with the results for the text.\n   263\t        if self._bbox_patch:\n   264\t            patch_inside, patch_cattr = self._bbox_patch.contains(mouseevent)\n   265\t            inside = inside or patch_inside\n   266\t            cattr[\"bbox_patch\"] = patch_cattr\n   267\t\n   268\t        return inside, cattr\n   269\t\n   270\t    def _get_xy_display(self):\n   271\t        \"\"\"\n   272\t        Get the (possibly unit converted) transformed x, y in display coords.\n   273\t        \"\"\"\n   274\t        x, y = self.get_unitless_position()\n   275\t        return self.get_transform().transform((x, y))\n   276\t\n   277\t    def _get_multialignment(self):\n   278\t        if self._multialignment is not None:\n   279\t            return self._multialignment\n   280\t        else:\n</output>",
+      "timestamp": 1765479358.7079377
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019m ready to modify `DraggableBase`, but first I want to check whether an `apply_patch` helper exists in this environment to make safe, multi-line edits; if not, I\u2019ll fall back to a small Python-based file rewrite.\n\n```bash\ncd /testbed && command -v apply_patch || echo \"NO_APPLY_PATCH\"\n```",
+      "timestamp": 1765479414.2702992,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg7SvtUxHX9Jruu442lFHYO3wmN1",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019m ready to modify `DraggableBase`, but first I want to check whether an `apply_patch` helper exists in this environment to make safe, multi-line edits; if not, I\u2019ll fall back to a small Python-based file rewrite.\n\n```bash\ncd /testbed && command -v apply_patch || echo \"NO_APPLY_PATCH\"\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479358,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 14302,
+            "completion_tokens": 3297,
+            "total_tokens": 17599,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3212,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0699965
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nNO_APPLY_PATCH\n</output>",
+      "timestamp": 1765479414.7314844
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: To ensure draggables reconnect not only right after unpickling but also whenever a new canvas is attached (e.g., switching from a base canvas to a GUI backend canvas), I need to inspect how `FigureCanvasBase` attaches itself to a Figure. I\u2019ll locate and view `FigureCanvasBase.__init__` in `backend_bases.py` to determine the best hook point.\n\n```bash\ncd /testbed && grep -n \"class FigureCanvasBase\" -n lib/matplotlib/backend_bases.py | head\n```",
+      "timestamp": 1765479500.176554,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg8MSmXhu1bDboOgQa5MWRblN6X7",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: To ensure draggables reconnect not only right after unpickling but also whenever a new canvas is attached (e.g., switching from a base canvas to a GUI backend canvas), I need to inspect how `FigureCanvasBase` attaches itself to a Figure. I\u2019ll locate and view `FigureCanvasBase.__init__` in `backend_bases.py` to determine the best hook point.\n\n```bash\ncd /testbed && grep -n \"class FigureCanvasBase\" -n lib/matplotlib/backend_bases.py | head\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479414,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 14408,
+            "completion_tokens": 5858,
+            "total_tokens": 20266,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 5735,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 9856
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0899808
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n1646:class FigureCanvasBase:\n</output>",
+      "timestamp": 1765479500.4619877
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now I\u2019ll inspect `FigureCanvasBase.__init__` and any `set_canvas`/`set_figure`-like logic to see where we could trigger reattachment of draggable callbacks after unpickling or backend switches.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/backend_bases.py | sed -n '1646,1735p'\n```",
+      "timestamp": 1765479503.04789,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg9k5JI0UJa1tVOQvfcdyURoitnK",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now I\u2019ll inspect `FigureCanvasBase.__init__` and any `set_canvas`/`set_figure`-like logic to see where we could trigger reattachment of draggable callbacks after unpickling or backend switches.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/backend_bases.py | sed -n '1646,1735p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479500,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 14555,
+            "completion_tokens": 85,
+            "total_tokens": 14640,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 10880
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00952525
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1646\tclass FigureCanvasBase:\n  1647\t    \"\"\"\n  1648\t    The canvas the figure renders into.\n  1649\t\n  1650\t    Attributes\n  1651\t    ----------\n  1652\t    figure : `matplotlib.figure.Figure`\n  1653\t        A high-level figure instance.\n  1654\t    \"\"\"\n  1655\t\n  1656\t    # Set to one of {\"qt\", \"gtk3\", \"gtk4\", \"wx\", \"tk\", \"macosx\"} if an\n  1657\t    # interactive framework is required, or None otherwise.\n  1658\t    required_interactive_framework = None\n  1659\t\n  1660\t    # The manager class instantiated by new_manager.\n  1661\t    # (This is defined as a classproperty because the manager class is\n  1662\t    # currently defined *after* the canvas class, but one could also assign\n  1663\t    # ``FigureCanvasBase.manager_class = FigureManagerBase``\n  1664\t    # after defining both classes.)\n  1665\t    manager_class = _api.classproperty(lambda cls: FigureManagerBase)\n  1666\t\n  1667\t    events = [\n  1668\t        'resize_event',\n  1669\t        'draw_event',\n  1670\t        'key_press_event',\n  1671\t        'key_release_event',\n  1672\t        'button_press_event',\n  1673\t        'button_release_event',\n  1674\t        'scroll_event',\n  1675\t        'motion_notify_event',\n  1676\t        'pick_event',\n  1677\t        'figure_enter_event',\n  1678\t        'figure_leave_event',\n  1679\t        'axes_enter_event',\n  1680\t        'axes_leave_event',\n  1681\t        'close_event'\n  1682\t    ]\n  1683\t\n  1684\t    fixed_dpi = None\n  1685\t\n  1686\t    filetypes = _default_filetypes\n  1687\t\n  1688\t    @_api.classproperty\n  1689\t    def supports_blit(cls):\n  1690\t        \"\"\"If this Canvas sub-class supports blitting.\"\"\"\n  1691\t        return (hasattr(cls, \"copy_from_bbox\")\n  1692\t                and hasattr(cls, \"restore_region\"))\n  1693\t\n  1694\t    def __init__(self, figure=None):\n  1695\t        from matplotlib.figure import Figure\n  1696\t        self._fix_ipython_backend2gui()\n  1697\t        self._is_idle_drawing = True\n  1698\t        self._is_saving = False\n  1699\t        if figure is None:\n  1700\t            figure = Figure()\n  1701\t        figure.set_canvas(self)\n  1702\t        self.figure = figure\n  1703\t        self.manager = None\n  1704\t        self.widgetlock = widgets.LockDraw()\n  1705\t        self._button = None  # the button pressed\n  1706\t        self._key = None  # the key pressed\n  1707\t        self._lastx, self._lasty = None, None\n  1708\t        self.mouse_grabber = None  # the Axes currently grabbing mouse\n  1709\t        self.toolbar = None  # NavigationToolbar2 will set me\n  1710\t        self._is_idle_drawing = False\n  1711\t        # We don't want to scale up the figure DPI more than once.\n  1712\t        figure._original_dpi = figure.dpi\n  1713\t        self._device_pixel_ratio = 1\n  1714\t        super().__init__()  # Typically the GUI widget init (if any).\n  1715\t\n  1716\t    callbacks = property(lambda self: self.figure._canvas_callbacks)\n  1717\t    button_pick_id = property(lambda self: self.figure._button_pick_id)\n  1718\t    scroll_pick_id = property(lambda self: self.figure._scroll_pick_id)\n  1719\t\n  1720\t    @classmethod\n  1721\t    @functools.cache\n  1722\t    def _fix_ipython_backend2gui(cls):\n  1723\t        # Fix hard-coded module -> toolkit mapping in IPython (used for\n  1724\t        # `ipython --auto`).  This cannot be done at import time due to\n  1725\t        # ordering issues, so we do it when creating a canvas, and should only\n  1726\t        # be done once per class (hence the `cache`).\n  1727\t        if sys.modules.get(\"IPython\") is None:\n  1728\t            return\n  1729\t        import IPython\n  1730\t        ip = IPython.get_ipython()\n  1731\t        if not ip:\n  1732\t            return\n  1733\t        from IPython.core import pylabtools as pt\n  1734\t        if (not hasattr(pt, \"backend2gui\")\n  1735\t                or not hasattr(ip, \"enable_matplotlib\")):\n</output>",
+      "timestamp": 1765479503.7235081
+    },
+    {
+      "role": "assistant",
+      "content": "Need to follow instructions: exactly one bash code block, one command.\n\nWe will now make modifications with python script in one command? But interactive: each response one command. We'll want to inspect figure init where _canvas_callbacks defined. We'll run grep.\nTHOUGHT: Before modifying `DraggableBase`, I need to confirm how the figure\u2019s `_canvas_callbacks` registry is created and which signals it supports, so switching the motion callback from `_connect_picklable` to regular `.connect` won\u2019t break. I\u2019ll locate where `_canvas_callbacks` is defined/initialized in the Figure code.\n\n```bash\ncd /testbed && grep -RIn --line-number \"_canvas_callbacks\" lib/matplotlib/figure.py lib/matplotlib/backend_bases.py | head -n 60\n```",
+      "timestamp": 1765479628.9998183,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clg9nhEUKvpQOCnqi2Jl6vpyjotjC",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "Need to follow instructions: exactly one bash code block, one command.\n\nWe will now make modifications with python script in one command? But interactive: each response one command. We'll want to inspect figure init where _canvas_callbacks defined. We'll run grep.\nTHOUGHT: Before modifying `DraggableBase`, I need to confirm how the figure\u2019s `_canvas_callbacks` registry is created and which signals it supports, so switching the motion callback from `_connect_picklable` to regular `.connect` won\u2019t break. I\u2019ll locate where `_canvas_callbacks` is defined/initialized in the Figure code.\n\n```bash\ncd /testbed && grep -RIn --line-number \"_canvas_callbacks\" lib/matplotlib/figure.py lib/matplotlib/backend_bases.py | head -n 60\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479503,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 15770,
+            "completion_tokens": 6279,
+            "total_tokens": 22049,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 6101,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 14464
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0902307
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nlib/matplotlib/figure.py:2499:        self._canvas_callbacks = cbook.CallbackRegistry(\nlib/matplotlib/figure.py:2501:        connect = self._canvas_callbacks._connect_picklable\nlib/matplotlib/backend_bases.py:1716:    callbacks = property(lambda self: self.figure._canvas_callbacks)\n</output>",
+      "timestamp": 1765479629.4786513
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll inspect the `Figure` initialization around `_canvas_callbacks` to see whether it uses `_connect_picklable` for core events and how it expects additional callbacks (like Draggable) to behave during pickling/unpickling.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/figure.py | sed -n '2460,2535p'\n```",
+      "timestamp": 1765479631.4986157,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgBpCFk9ozjKWy16OU4lEcAgc2aN",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll inspect the `Figure` initialization around `_canvas_callbacks` to see whether it uses `_connect_picklable` for core events and how it expects additional callbacks (like Draggable) to behave during pickling/unpickling.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/figure.py | sed -n '2460,2535p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479629,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 16028,
+            "completion_tokens": 85,
+            "total_tokens": 16113,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 14976
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0056518
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  2460\t            %(Figure:kwdoc)s\n  2461\t        \"\"\"\n  2462\t        super().__init__(**kwargs)\n  2463\t        self._layout_engine = None\n  2464\t\n  2465\t        if layout is not None:\n  2466\t            if (tight_layout is not None):\n  2467\t                _api.warn_external(\n  2468\t                    \"The Figure parameters 'layout' and 'tight_layout' cannot \"\n  2469\t                    \"be used together. Please use 'layout' only.\")\n  2470\t            if (constrained_layout is not None):\n  2471\t                _api.warn_external(\n  2472\t                    \"The Figure parameters 'layout' and 'constrained_layout' \"\n  2473\t                    \"cannot be used together. Please use 'layout' only.\")\n  2474\t            self.set_layout_engine(layout=layout)\n  2475\t        elif tight_layout is not None:\n  2476\t            if constrained_layout is not None:\n  2477\t                _api.warn_external(\n  2478\t                    \"The Figure parameters 'tight_layout' and \"\n  2479\t                    \"'constrained_layout' cannot be used together. Please use \"\n  2480\t                    \"'layout' parameter\")\n  2481\t            self.set_layout_engine(layout='tight')\n  2482\t            if isinstance(tight_layout, dict):\n  2483\t                self.get_layout_engine().set(**tight_layout)\n  2484\t        elif constrained_layout is not None:\n  2485\t            if isinstance(constrained_layout, dict):\n  2486\t                self.set_layout_engine(layout='constrained')\n  2487\t                self.get_layout_engine().set(**constrained_layout)\n  2488\t            elif constrained_layout:\n  2489\t                self.set_layout_engine(layout='constrained')\n  2490\t\n  2491\t        else:\n  2492\t            # everything is None, so use default:\n  2493\t            self.set_layout_engine(layout=layout)\n  2494\t\n  2495\t        self._fig_callbacks = cbook.CallbackRegistry(signals=[\"dpi_changed\"])\n  2496\t        # Callbacks traditionally associated with the canvas (and exposed with\n  2497\t        # a proxy property), but that actually need to be on the figure for\n  2498\t        # pickling.\n  2499\t        self._canvas_callbacks = cbook.CallbackRegistry(\n  2500\t            signals=FigureCanvasBase.events)\n  2501\t        connect = self._canvas_callbacks._connect_picklable\n  2502\t        self._mouse_key_ids = [\n  2503\t            connect('key_press_event', backend_bases._key_handler),\n  2504\t            connect('key_release_event', backend_bases._key_handler),\n  2505\t            connect('key_release_event', backend_bases._key_handler),\n  2506\t            connect('button_press_event', backend_bases._mouse_handler),\n  2507\t            connect('button_release_event', backend_bases._mouse_handler),\n  2508\t            connect('scroll_event', backend_bases._mouse_handler),\n  2509\t            connect('motion_notify_event', backend_bases._mouse_handler),\n  2510\t        ]\n  2511\t        self._button_pick_id = connect('button_press_event', self.pick)\n  2512\t        self._scroll_pick_id = connect('scroll_event', self.pick)\n  2513\t\n  2514\t        if figsize is None:\n  2515\t            figsize = mpl.rcParams['figure.figsize']\n  2516\t        if dpi is None:\n  2517\t            dpi = mpl.rcParams['figure.dpi']\n  2518\t        if facecolor is None:\n  2519\t            facecolor = mpl.rcParams['figure.facecolor']\n  2520\t        if edgecolor is None:\n  2521\t            edgecolor = mpl.rcParams['figure.edgecolor']\n  2522\t        if frameon is None:\n  2523\t            frameon = mpl.rcParams['figure.frameon']\n  2524\t\n  2525\t        if not np.isfinite(figsize).all() or (np.array(figsize) < 0).any():\n  2526\t            raise ValueError('figure size must be positive finite not '\n  2527\t                             f'{figsize}')\n  2528\t        self.bbox_inches = Bbox.from_bounds(0, 0, *figsize)\n  2529\t\n  2530\t        self.dpi_scale_trans = Affine2D().scale(dpi)\n  2531\t        # do not use property as it will trigger\n  2532\t        self._dpi = dpi\n  2533\t        self.bbox = TransformedBbox(self.bbox_inches, self.dpi_scale_trans)\n  2534\t        self.figbbox = self.bbox\n  2535\t        self.transFigure = BboxTransformTo(self.bbox)\n</output>",
+      "timestamp": 1765479631.7482035
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The pickling error comes from `DraggableBase` storing a direct reference to the backend canvas (`FigureCanvasQTAgg`), which is not picklable. I will update `DraggableBase` to (1) drop the canvas and other transient drag state during pickling via `__getstate__`, (2) restore/refresh the canvas after unpickling via `__setstate__`, and (3) refresh the cached canvas whenever events fire so it stays correct if the figure gets attached to a different canvas.\n\n```bash\ncd /testbed && python - <<'PY'\nimport re\nfrom pathlib import Path\n\npath = Path(\"lib/matplotlib/offsetbox.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\n# 1) Replace DraggableBase.__init__ to store _use_blit_requested and make _use_blit robust.\ninit_pat = re.compile(\n    r\"(?ms)^(\\s{4}def __init__\\(self, ref_artist, use_blit=False\\):\\n)\"\n    r\"(\\s{8}self\\.ref_artist = ref_artist\\n\"\n    r\"\\s{8}if not ref_artist\\.pickable\\(\\):\\n\"\n    r\"\\s{12}ref_artist\\.set_picker\\(True\\)\\n\"\n    r\"\\s{8}self\\.got_artist = False\\n\"\n    r\"\\s{8}self\\.canvas = self\\.ref_artist\\.figure\\.canvas\\n\"\n    r\"\\s{8}self\\._use_blit = use_blit and self\\.canvas\\.supports_blit\\n\"\n    r\"\\s{8}self\\.cids = \\[\\n\"\n    r\"\\s{12}self\\.canvas\\.callbacks\\._connect_picklable\\(\\n\"\n    r\"\\s{16}'pick_event', self\\.on_pick\\),\\n\"\n    r\"\\s{12}self\\.canvas\\.callbacks\\._connect_picklable\\(\\n\"\n    r\"\\s{16}'button_release_event', self\\.on_release\\),\\n\"\n    r\"\\s{8}\\]\\n)\"\n)\n\nnew_init = (\n    \"    def __init__(self, ref_artist, use_blit=False):\\n\"\n    \"        self.ref_artist = ref_artist\\n\"\n    \"        if not ref_artist.pickable():\\n\"\n    \"            ref_artist.set_picker(True)\\n\"\n    \"        self.got_artist = False\\n\"\n    \"        self._use_blit_requested = use_blit\\n\"\n    \"        self.canvas = self.ref_artist.figure.canvas\\n\"\n    \"        self._use_blit = self._use_blit_requested and self.canvas.supports_blit\\n\"\n    \"        self.cids = [\\n\"\n    \"            self.canvas.callbacks._connect_picklable(\\n\"\n    \"                'pick_event', self.on_pick),\\n\"\n    \"            self.canvas.callbacks._connect_picklable(\\n\"\n    \"                'button_release_event', self.on_release),\\n\"\n    \"        ]\\n\"\n)\n\ntext2, n = init_pat.subn(new_init, text, count=1)\nif n != 1:\n    raise SystemExit(f\"Failed to patch DraggableBase.__init__ (matches={n})\")\n\n# 2) Insert __getstate__/__setstate__/_update_canvas before on_motion.\ninsert_pat = re.compile(r\"(?m)^(?=\\s{4}def on_motion\\(self, evt\\):)\")\ninsertion = (\n    \"    def __getstate__(self):\\n\"\n    \"        state = self.__dict__.copy()\\n\"\n    \"        # The canvas may be a GUI canvas (e.g. QtAgg), which is not picklable.\\n\"\n    \"        state['canvas'] = None\\n\"\n    \"        # Transient interaction state / renderer-dependent caches.\\n\"\n    \"        state['got_artist'] = False\\n\"\n    \"        state.pop('background', None)\\n\"\n    \"        state.pop('_c1', None)\\n\"\n    \"        state.pop('mouse_x', None)\\n\"\n    \"        state.pop('mouse_y', None)\\n\"\n    \"        return state\\n\"\n    \"\\n\"\n    \"    def __setstate__(self, state):\\n\"\n    \"        self.__dict__.update(state)\\n\"\n    \"        # Backward-compat: older pickles don't have _use_blit_requested.\\n\"\n    \"        if not hasattr(self, '_use_blit_requested'):\\n\"\n    \"            self._use_blit_requested = getattr(self, '_use_blit', False)\\n\"\n    \"        self.got_artist = False\\n\"\n    \"        self._update_canvas()\\n\"\n    \"\\n\"\n    \"    def _update_canvas(self):\\n\"\n    \"        \\\"\\\"\\\"Refresh the cached canvas reference (e.g. after backend changes).\\\"\\\"\\\"\\n\"\n    \"        fig = getattr(self.ref_artist, 'figure', None)\\n\"\n    \"        canvas = getattr(fig, 'canvas', None) if fig is not None else None\\n\"\n    \"        if canvas is not None:\\n\"\n    \"            self.canvas = canvas\\n\"\n    \"            self._use_blit = self._use_blit_requested and canvas.supports_blit\\n\"\n    \"        else:\\n\"\n    \"            self._use_blit = False\\n\"\n    \"\\n\"\n)\n# Only insert once within DraggableBase; anchor by inserting right before first on_motion in the class.\n# We limit the scope by splitting around the class definition.\nmarker = \"class DraggableBase:\"\nidx = text2.find(marker)\nif idx == -1:\n    raise SystemExit(\"Could not find DraggableBase class marker\")\nhead, tail = text2[:idx], text2[idx:]\n# Insert in tail (first occurrence of def on_motion).\ntail2, n = insert_pat.subn(insertion, tail, count=1)\nif n != 1:\n    raise SystemExit(f\"Failed to insert pickling helpers into DraggableBase (matches={n})\")\ntext3 = head + tail2\n\n# 3) Ensure canvas is refreshed during event handling; and don't pickle motion-only connection.\ntext3 = re.sub(\n    r\"(?m)^(\\s{4}def on_motion\\(self, evt\\):\\n)(\\s{8}if self\\._check_still_parented\\(\\) and self\\.got_artist:)\",\n    r\"\\1        self._update_canvas()\\n\\2\",\n    text3,\n    count=1,\n)\ntext3 = re.sub(\n    r\"(?m)^(\\s{4}def on_pick\\(self, evt\\):\\n)(\\s{8}if self\\._check_still_parented\\(\\) and evt\\.artist == self\\.ref_artist:)\",\n    r\"\\1        self._update_canvas()\\n\\2\",\n    text3,\n    count=1,\n)\ntext3 = re.sub(\n    r\"(?m)^(\\s{4}def on_release\\(self, event\\):\\n)(\\s{8}if self\\._check_still_parented\\(\\) and self\\.got_artist:)\",\n    r\"\\1        self._update_canvas()\\n\\2\",\n    text3,\n    count=1,\n)\ntext3, n = re.subn(\n    r\"self\\._c1 = self\\.canvas\\.callbacks\\._connect_picklable\\(\\n\\s{16}\\\"motion_notify_event\\\", self\\.on_motion\\)\",\n    r\"self._c1 = self.canvas.callbacks.connect(\\n                \\\"motion_notify_event\\\", self.on_motion)\",\n    text3,\n    count=1,\n)\nif n != 1:\n    raise SystemExit(f\"Failed to update motion_notify_event connection (matches={n})\")\n\n# 4) Make disconnect resilient and refresh canvas when still parented.\ndisc_pat = re.compile(\n    r\"(?ms)^(\\s{4}def disconnect\\(self\\):\\n\\s{8}\\\"\\\"\\\"Disconnect the callbacks\\.\\\"\\\"\\\"\\n)\"\n    r\"(\\s{8}for cid in self\\.cids:\\n\\s{12}self\\.canvas\\.mpl_disconnect\\(cid\\)\\n)\"\n)\ndisc_repl = (\n    \"    def disconnect(self):\\n\"\n    \"        \\\"\\\"\\\"Disconnect the callbacks.\\\"\\\"\\\"\\n\"\n    \"        if getattr(self.ref_artist, 'figure', None) is not None:\\n\"\n    \"            self._update_canvas()\\n\"\n    \"        if self.canvas is None:\\n\"\n    \"            return\\n\"\n    \"        for cid in self.cids:\\n\"\n    \"            self.canvas.mpl_disconnect(cid)\\n\"\n)\ntext4, n = disc_pat.subn(disc_repl, text3, count=1)\nif n != 1:\n    raise SystemExit(f\"Failed to patch disconnect() (matches={n})\")\n\npath.write_text(text4, encoding=\"utf-8\")\nprint(\"Patched DraggableBase pickling behavior in lib/matplotlib/offsetbox.py\")\nPY\n```",
+      "timestamp": 1765479762.8648458,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgBshKl42rh83m9Kam3rcuDVQbux",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The pickling error comes from `DraggableBase` storing a direct reference to the backend canvas (`FigureCanvasQTAgg`), which is not picklable. I will update `DraggableBase` to (1) drop the canvas and other transient drag state during pickling via `__getstate__`, (2) restore/refresh the canvas after unpickling via `__setstate__`, and (3) refresh the cached canvas whenever events fire so it stays correct if the figure gets attached to a different canvas.\n\n```bash\ncd /testbed && python - <<'PY'\nimport re\nfrom pathlib import Path\n\npath = Path(\"lib/matplotlib/offsetbox.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\n# 1) Replace DraggableBase.__init__ to store _use_blit_requested and make _use_blit robust.\ninit_pat = re.compile(\n    r\"(?ms)^(\\s{4}def __init__\\(self, ref_artist, use_blit=False\\):\\n)\"\n    r\"(\\s{8}self\\.ref_artist = ref_artist\\n\"\n    r\"\\s{8}if not ref_artist\\.pickable\\(\\):\\n\"\n    r\"\\s{12}ref_artist\\.set_picker\\(True\\)\\n\"\n    r\"\\s{8}self\\.got_artist = False\\n\"\n    r\"\\s{8}self\\.canvas = self\\.ref_artist\\.figure\\.canvas\\n\"\n    r\"\\s{8}self\\._use_blit = use_blit and self\\.canvas\\.supports_blit\\n\"\n    r\"\\s{8}self\\.cids = \\[\\n\"\n    r\"\\s{12}self\\.canvas\\.callbacks\\._connect_picklable\\(\\n\"\n    r\"\\s{16}'pick_event', self\\.on_pick\\),\\n\"\n    r\"\\s{12}self\\.canvas\\.callbacks\\._connect_picklable\\(\\n\"\n    r\"\\s{16}'button_release_event', self\\.on_release\\),\\n\"\n    r\"\\s{8}\\]\\n)\"\n)\n\nnew_init = (\n    \"    def __init__(self, ref_artist, use_blit=False):\\n\"\n    \"        self.ref_artist = ref_artist\\n\"\n    \"        if not ref_artist.pickable():\\n\"\n    \"            ref_artist.set_picker(True)\\n\"\n    \"        self.got_artist = False\\n\"\n    \"        self._use_blit_requested = use_blit\\n\"\n    \"        self.canvas = self.ref_artist.figure.canvas\\n\"\n    \"        self._use_blit = self._use_blit_requested and self.canvas.supports_blit\\n\"\n    \"        self.cids = [\\n\"\n    \"            self.canvas.callbacks._connect_picklable(\\n\"\n    \"                'pick_event', self.on_pick),\\n\"\n    \"            self.canvas.callbacks._connect_picklable(\\n\"\n    \"                'button_release_event', self.on_release),\\n\"\n    \"        ]\\n\"\n)\n\ntext2, n = init_pat.subn(new_init, text, count=1)\nif n != 1:\n    raise SystemExit(f\"Failed to patch DraggableBase.__init__ (matches={n})\")\n\n# 2) Insert __getstate__/__setstate__/_update_canvas before on_motion.\ninsert_pat = re.compile(r\"(?m)^(?=\\s{4}def on_motion\\(self, evt\\):)\")\ninsertion = (\n    \"    def __getstate__(self):\\n\"\n    \"        state = self.__dict__.copy()\\n\"\n    \"        # The canvas may be a GUI canvas (e.g. QtAgg), which is not picklable.\\n\"\n    \"        state['canvas'] = None\\n\"\n    \"        # Transient interaction state / renderer-dependent caches.\\n\"\n    \"        state['got_artist'] = False\\n\"\n    \"        state.pop('background', None)\\n\"\n    \"        state.pop('_c1', None)\\n\"\n    \"        state.pop('mouse_x', None)\\n\"\n    \"        state.pop('mouse_y', None)\\n\"\n    \"        return state\\n\"\n    \"\\n\"\n    \"    def __setstate__(self, state):\\n\"\n    \"        self.__dict__.update(state)\\n\"\n    \"        # Backward-compat: older pickles don't have _use_blit_requested.\\n\"\n    \"        if not hasattr(self, '_use_blit_requested'):\\n\"\n    \"            self._use_blit_requested = getattr(self, '_use_blit', False)\\n\"\n    \"        self.got_artist = False\\n\"\n    \"        self._update_canvas()\\n\"\n    \"\\n\"\n    \"    def _update_canvas(self):\\n\"\n    \"        \\\"\\\"\\\"Refresh the cached canvas reference (e.g. after backend changes).\\\"\\\"\\\"\\n\"\n    \"        fig = getattr(self.ref_artist, 'figure', None)\\n\"\n    \"        canvas = getattr(fig, 'canvas', None) if fig is not None else None\\n\"\n    \"        if canvas is not None:\\n\"\n    \"            self.canvas = canvas\\n\"\n    \"            self._use_blit = self._use_blit_requested and canvas.supports_blit\\n\"\n    \"        else:\\n\"\n    \"            self._use_blit = False\\n\"\n    \"\\n\"\n)\n# Only insert once within DraggableBase; anchor by inserting right before first on_motion in the class.\n# We limit the scope by splitting around the class definition.\nmarker = \"class DraggableBase:\"\nidx = text2.find(marker)\nif idx == -1:\n    raise SystemExit(\"Could not find DraggableBase class marker\")\nhead, tail = text2[:idx], text2[idx:]\n# Insert in tail (first occurrence of def on_motion).\ntail2, n = insert_pat.subn(insertion, tail, count=1)\nif n != 1:\n    raise SystemExit(f\"Failed to insert pickling helpers into DraggableBase (matches={n})\")\ntext3 = head + tail2\n\n# 3) Ensure canvas is refreshed during event handling; and don't pickle motion-only connection.\ntext3 = re.sub(\n    r\"(?m)^(\\s{4}def on_motion\\(self, evt\\):\\n)(\\s{8}if self\\._check_still_parented\\(\\) and self\\.got_artist:)\",\n    r\"\\1        self._update_canvas()\\n\\2\",\n    text3,\n    count=1,\n)\ntext3 = re.sub(\n    r\"(?m)^(\\s{4}def on_pick\\(self, evt\\):\\n)(\\s{8}if self\\._check_still_parented\\(\\) and evt\\.artist == self\\.ref_artist:)\",\n    r\"\\1        self._update_canvas()\\n\\2\",\n    text3,\n    count=1,\n)\ntext3 = re.sub(\n    r\"(?m)^(\\s{4}def on_release\\(self, event\\):\\n)(\\s{8}if self\\._check_still_parented\\(\\) and self\\.got_artist:)\",\n    r\"\\1        self._update_canvas()\\n\\2\",\n    text3,\n    count=1,\n)\ntext3, n = re.subn(\n    r\"self\\._c1 = self\\.canvas\\.callbacks\\._connect_picklable\\(\\n\\s{16}\\\"motion_notify_event\\\", self\\.on_motion\\)\",\n    r\"self._c1 = self.canvas.callbacks.connect(\\n                \\\"motion_notify_event\\\", self.on_motion)\",\n    text3,\n    count=1,\n)\nif n != 1:\n    raise SystemExit(f\"Failed to update motion_notify_event connection (matches={n})\")\n\n# 4) Make disconnect resilient and refresh canvas when still parented.\ndisc_pat = re.compile(\n    r\"(?ms)^(\\s{4}def disconnect\\(self\\):\\n\\s{8}\\\"\\\"\\\"Disconnect the callbacks\\.\\\"\\\"\\\"\\n)\"\n    r\"(\\s{8}for cid in self\\.cids:\\n\\s{12}self\\.canvas\\.mpl_disconnect\\(cid\\)\\n)\"\n)\ndisc_repl = (\n    \"    def disconnect(self):\\n\"\n    \"        \\\"\\\"\\\"Disconnect the callbacks.\\\"\\\"\\\"\\n\"\n    \"        if getattr(self.ref_artist, 'figure', None) is not None:\\n\"\n    \"            self._update_canvas()\\n\"\n    \"        if self.canvas is None:\\n\"\n    \"            return\\n\"\n    \"        for cid in self.cids:\\n\"\n    \"            self.canvas.mpl_disconnect(cid)\\n\"\n)\ntext4, n = disc_pat.subn(disc_repl, text3, count=1)\nif n != 1:\n    raise SystemExit(f\"Failed to patch disconnect() (matches={n})\")\n\npath.write_text(text4, encoding=\"utf-8\")\nprint(\"Patched DraggableBase pickling behavior in lib/matplotlib/offsetbox.py\")\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479632,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 17184,
+            "completion_tokens": 10418,
+            "total_tokens": 27602,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 8483,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 3712
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.1429876
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nPatched DraggableBase pickling behavior in lib/matplotlib/offsetbox.py\n</output>",
+      "timestamp": 1765479763.4662468
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now I need to reproduce the original failure and confirm the fix works. I\u2019ll run a small Python snippet using the non-interactive Agg backend to ensure `pickle.dumps(fig)` succeeds both with and without a draggable legend, and also for draggable annotations.\n\n```bash\ncd /testbed && python - <<'PY'\nimport matplotlib\nmatplotlib.use(\"Agg\")\nimport matplotlib.pyplot as plt\nimport pickle\n\n# Draggable legend\nfig = plt.figure()\nax = fig.add_subplot(111)\nax.plot([0,1,2,3,4], [40,43,45,47,48], label=\"speed\")\nleg = ax.legend()\nleg.set_draggable(True)\ndata = pickle.dumps(fig)\nfig2 = pickle.loads(data)\nassert fig2 is not None\n\n# Draggable annotation\nfiga = plt.figure()\naxa = figa.add_subplot(111)\nann = axa.annotate(\"hi\", (0.5, 0.5))\nann.draggable(True)\ndata2 = pickle.dumps(figa)\nfiga2 = pickle.loads(data2)\nassert figa2 is not None\n\nprint(\"Pickle OK for draggable legend and draggable annotation; sizes:\", len(data), len(data2))\nPY\n```",
+      "timestamp": 1765479767.7547777,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgDzj6EfAX1cRbU1wt1fHOyKT9Qq",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now I need to reproduce the original failure and confirm the fix works. I\u2019ll run a small Python snippet using the non-interactive Agg backend to ensure `pickle.dumps(fig)` succeeds both with and without a draggable legend, and also for draggable annotations.\n\n```bash\ncd /testbed && python - <<'PY'\nimport matplotlib\nmatplotlib.use(\"Agg\")\nimport matplotlib.pyplot as plt\nimport pickle\n\n# Draggable legend\nfig = plt.figure()\nax = fig.add_subplot(111)\nax.plot([0,1,2,3,4], [40,43,45,47,48], label=\"speed\")\nleg = ax.legend()\nleg.set_draggable(True)\ndata = pickle.dumps(fig)\nfig2 = pickle.loads(data)\nassert fig2 is not None\n\n# Draggable annotation\nfiga = plt.figure()\naxa = figa.add_subplot(111)\nann = axa.annotate(\"hi\", (0.5, 0.5))\nann.draggable(True)\ndata2 = pickle.dumps(figa)\nfiga2 = pickle.loads(data2)\nassert figa2 is not None\n\nprint(\"Pickle OK for draggable legend and draggable annotation; sizes:\", len(data), len(data2))\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479763,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 19153,
+            "completion_tokens": 259,
+            "total_tokens": 19412,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 16000
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.01194375
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>1</returncode>\n<output>\nMatplotlib is building the font cache; this may take a moment.\nTraceback (most recent call last):\n  File \"<stdin>\", line 3, in <module>\n  File \"/testbed/lib/matplotlib/pyplot.py\", line 60, in <module>\n    from matplotlib.figure import Figure, FigureBase, figaspect\n  File \"/testbed/lib/matplotlib/figure.py\", line 42, in <module>\n    from matplotlib import _blocking_input, backend_bases, _docstring, projections\n  File \"/testbed/lib/matplotlib/projections/__init__.py\", line 55, in <module>\n    from .. import axes, _docstring\n  File \"/testbed/lib/matplotlib/axes/__init__.py\", line 1, in <module>\n    from . import _base\n  File \"/testbed/lib/matplotlib/axes/_base.py\", line 14, in <module>\n    from matplotlib import _api, cbook, _docstring, offsetbox\n  File \"/testbed/lib/matplotlib/offsetbox.py\", line 1577\n    \\\"motion_notify_event\\\", self.on_motion)\n     ^\nSyntaxError: unexpected character after line continuation character\n</output>",
+      "timestamp": 1765479787.86035
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The SyntaxError indicates my automated edit inserted backslashes into the source (e.g., `\\\"motion_notify_event\\\"`), likely due to an incorrect regex replacement. I need to inspect the modified region around the reported line to correct the string literal and ensure valid Python syntax.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/offsetbox.py | sed -n '1560,1595p'\n```",
+      "timestamp": 1765479791.0005934,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgEOvGYIsqRXh5Ahwp2I6s6kTYji",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The SyntaxError indicates my automated edit inserted backslashes into the source (e.g., `\\\"motion_notify_event\\\"`), likely due to an incorrect regex replacement. I need to inspect the modified region around the reported line to correct the string literal and ensure valid Python syntax.\n\n```bash\ncd /testbed && nl -ba lib/matplotlib/offsetbox.py | sed -n '1560,1595p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479788,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 19689,
+            "completion_tokens": 165,
+            "total_tokens": 19854,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 65,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.03536575
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1560\t                self.canvas.draw()\n  1561\t\n  1562\t    def on_pick(self, evt):\n  1563\t        self._update_canvas()\n  1564\t        if self._check_still_parented() and evt.artist == self.ref_artist:\n  1565\t            self.mouse_x = evt.mouseevent.x\n  1566\t            self.mouse_y = evt.mouseevent.y\n  1567\t            self.got_artist = True\n  1568\t            if self._use_blit:\n  1569\t                self.ref_artist.set_animated(True)\n  1570\t                self.canvas.draw()\n  1571\t                self.background = \\\n  1572\t                    self.canvas.copy_from_bbox(self.ref_artist.figure.bbox)\n  1573\t                self.ref_artist.draw(\n  1574\t                    self.ref_artist.figure._get_renderer())\n  1575\t                self.canvas.blit()\n  1576\t            self._c1 = self.canvas.callbacks.connect(\n  1577\t                \\\"motion_notify_event\\\", self.on_motion)\n  1578\t            self.save_offset()\n  1579\t\n  1580\t    def on_release(self, event):\n  1581\t        self._update_canvas()\n  1582\t        if self._check_still_parented() and self.got_artist:\n  1583\t            self.finalize_offset()\n  1584\t            self.got_artist = False\n  1585\t            self.canvas.mpl_disconnect(self._c1)\n  1586\t\n  1587\t            if self._use_blit:\n  1588\t                self.ref_artist.set_animated(False)\n  1589\t\n  1590\t    def _check_still_parented(self):\n  1591\t        if self.ref_artist.figure is None:\n  1592\t            self.disconnect()\n  1593\t            return False\n  1594\t        else:\n  1595\t            return True\n</output>",
+      "timestamp": 1765479791.3162513
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The invalid Python syntax is caused by literal backslash-escaped quotes (`\\\"...\\\"`) that were accidentally inserted during the regex-based edit. I\u2019ll find and replace these occurrences in `offsetbox.py` with normal quotes to restore valid syntax.\n\n```bash\ncd /testbed && sed -i 's/\\\\\"/\"/g' lib/matplotlib/offsetbox.py\n```",
+      "timestamp": 1765479796.088169,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgERgbLeT7qkOhNJLIZWVVS85kc8",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The invalid Python syntax is caused by literal backslash-escaped quotes (`\\\"...\\\"`) that were accidentally inserted during the regex-based edit. I\u2019ll find and replace these occurrences in `offsetbox.py` with normal quotes to restore valid syntax.\n\n```bash\ncd /testbed && sed -i 's/\\\\\"/\"/g' lib/matplotlib/offsetbox.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479791,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 20210,
+            "completion_tokens": 203,
+            "total_tokens": 20413,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 112,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 19200
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0066955
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765479796.5331569
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now that the syntax issue should be fixed, I\u2019ll rerun the reproduction snippet (Agg backend) to confirm that pickling works for draggable legends and draggable annotations.\n\n```bash\ncd /testbed && python - <<'PY'\nimport matplotlib\nmatplotlib.use(\"Agg\")\nimport matplotlib.pyplot as plt\nimport pickle\n\n# Draggable legend\nfig = plt.figure()\nax = fig.add_subplot(111)\nax.plot([0,1,2,3,4], [40,43,45,47,48], label=\"speed\")\nleg = ax.legend()\nleg.set_draggable(True)\ndata = pickle.dumps(fig)\nfig2 = pickle.loads(data)\nassert fig2 is not None\n\n# Draggable annotation\nfiga = plt.figure()\naxa = figa.add_subplot(111)\nann = axa.annotate(\"hi\", (0.5, 0.5))\nann.draggable(True)\ndata2 = pickle.dumps(figa)\nfiga2 = pickle.loads(data2)\nassert figa2 is not None\n\nprint(\"Pickle OK for draggable legend and draggable annotation; sizes:\", len(data), len(data2))\nPY\n```",
+      "timestamp": 1765479799.5554655,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgEWBrbUZ8GeDxJrP9zZsEgdty0r",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now that the syntax issue should be fixed, I\u2019ll rerun the reproduction snippet (Agg backend) to confirm that pickling works for draggable legends and draggable annotations.\n\n```bash\ncd /testbed && python - <<'PY'\nimport matplotlib\nmatplotlib.use(\"Agg\")\nimport matplotlib.pyplot as plt\nimport pickle\n\n# Draggable legend\nfig = plt.figure()\nax = fig.add_subplot(111)\nax.plot([0,1,2,3,4], [40,43,45,47,48], label=\"speed\")\nleg = ax.legend()\nleg.set_draggable(True)\ndata = pickle.dumps(fig)\nfig2 = pickle.loads(data)\nassert fig2 is not None\n\n# Draggable annotation\nfiga = plt.figure()\naxa = figa.add_subplot(111)\nann = axa.annotate(\"hi\", (0.5, 0.5))\nann.draggable(True)\ndata2 = pickle.dumps(figa)\nfiga2 = pickle.loads(data2)\nassert figa2 is not None\n\nprint(\"Pickle OK for draggable legend and draggable annotation; sizes:\", len(data), len(data2))\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479796,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 20317,
+            "completion_tokens": 242,
+            "total_tokens": 20559,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 20096
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00729155
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nPickle OK for draggable legend and draggable annotation; sizes: 55934 48723\n</output>",
+      "timestamp": 1765479822.7206955
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I want to quickly sanity-check the modified `DraggableBase` section for correct indentation and logic (especially the newly added `__getstate__` / `__setstate__` and `_update_canvas`), ensuring no stray escape sequences remain.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\nimport re\np = Path(\"lib/matplotlib/offsetbox.py\")\ns = p.read_text(encoding=\"utf-8\")\n# show the DraggableBase class block excerpt\nm = re.search(r\"(?s)class DraggableBase:.*?class DraggableOffsetBox\", s)\nprint(s[m.start():m.end()].splitlines()[0:190])\nprint(\"...\\\\n(Excerpt lines:\", len(s[m.start():m.end()].splitlines()), \")\")\nprint(\"Remaining escaped quotes count:\", s.count('\\\\\"'))\nPY\n```\n",
+      "timestamp": 1765479900.6035178,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgEwyYGkECN4aql03PWKfCbYCail",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I want to quickly sanity-check the modified `DraggableBase` section for correct indentation and logic (especially the newly added `__getstate__` / `__setstate__` and `_update_canvas`), ensuring no stray escape sequences remain.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\nimport re\np = Path(\"lib/matplotlib/offsetbox.py\")\ns = p.read_text(encoding=\"utf-8\")\n# show the DraggableBase class block excerpt\nm = re.search(r\"(?s)class DraggableBase:.*?class DraggableOffsetBox\", s)\nprint(s[m.start():m.end()].splitlines()[0:190])\nprint(\"...\\\\n(Excerpt lines:\", len(s[m.start():m.end()].splitlines()), \")\")\nprint(\"Remaining escaped quotes count:\", s.count('\\\\\"'))\nPY\n```\n",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479822,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 20600,
+            "completion_tokens": 3427,
+            "total_tokens": 24027,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3228,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 20352
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0491876
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n['class DraggableBase:', '    \"\"\"', '    Helper base class for a draggable artist (legend, offsetbox).', '', '    Derived classes must override the following methods::', '', '        def save_offset(self):', \"            '''\", '            Called when the object is picked for dragging; should save the', '            reference position of the artist.', \"            '''\", '', '        def update_offset(self, dx, dy):', \"            '''\", '            Called during the dragging; (*dx*, *dy*) is the pixel offset from', '            the point where the mouse drag started.', \"            '''\", '', '    Optionally, you may override the following method::', '', '        def finalize_offset(self):', \"            '''Called when the mouse is released.'''\", '', '    In the current implementation of `.DraggableLegend` and', '    `DraggableAnnotation`, `update_offset` places the artists in display', '    coordinates, and `finalize_offset` recalculates their position in axes', '    coordinate and set a relevant attribute.', '    \"\"\"', '', '    def __init__(self, ref_artist, use_blit=False):', '        self.ref_artist = ref_artist', '        if not ref_artist.pickable():', '            ref_artist.set_picker(True)', '        self.got_artist = False', '        self._use_blit_requested = use_blit', '        self.canvas = self.ref_artist.figure.canvas', '        self._use_blit = self._use_blit_requested and self.canvas.supports_blit', '        self.cids = [', '            self.canvas.callbacks._connect_picklable(', \"                'pick_event', self.on_pick),\", '            self.canvas.callbacks._connect_picklable(', \"                'button_release_event', self.on_release),\", '        ]', '', '    def __getstate__(self):', '        state = self.__dict__.copy()', '        # The canvas may be a GUI canvas (e.g. QtAgg), which is not picklable.', \"        state['canvas'] = None\", '        # Transient interaction state / renderer-dependent caches.', \"        state['got_artist'] = False\", \"        state.pop('background', None)\", \"        state.pop('_c1', None)\", \"        state.pop('mouse_x', None)\", \"        state.pop('mouse_y', None)\", '        return state', '', '    def __setstate__(self, state):', '        self.__dict__.update(state)', \"        # Backward-compat: older pickles don't have _use_blit_requested.\", \"        if not hasattr(self, '_use_blit_requested'):\", \"            self._use_blit_requested = getattr(self, '_use_blit', False)\", '        self.got_artist = False', '        self._update_canvas()', '', '    def _update_canvas(self):', '        \"\"\"Refresh the cached canvas reference (e.g. after backend changes).\"\"\"', \"        fig = getattr(self.ref_artist, 'figure', None)\", \"        canvas = getattr(fig, 'canvas', None) if fig is not None else None\", '        if canvas is not None:', '            self.canvas = canvas', '            self._use_blit = self._use_blit_requested and canvas.supports_blit', '        else:', '            self._use_blit = False', '', '    def on_motion(self, evt):', '        self._update_canvas()', '        if self._check_still_parented() and self.got_artist:', '            dx = evt.x - self.mouse_x', '            dy = evt.y - self.mouse_y', '            self.update_offset(dx, dy)', '            if self._use_blit:', '                self.canvas.restore_region(self.background)', '                self.ref_artist.draw(', '                    self.ref_artist.figure._get_renderer())', '                self.canvas.blit()', '            else:', '                self.canvas.draw()', '', '    def on_pick(self, evt):', '        self._update_canvas()', '        if self._check_still_parented() and evt.artist == self.ref_artist:', '            self.mouse_x = evt.mouseevent.x', '            self.mouse_y = evt.mouseevent.y', '            self.got_artist = True', '            if self._use_blit:', '                self.ref_artist.set_animated(True)', '                self.canvas.draw()', '                self.background = \\\\', '                    self.canvas.copy_from_bbox(self.ref_artist.figure.bbox)', '                self.ref_artist.draw(', '                    self.ref_artist.figure._get_renderer())', '                self.canvas.blit()', '            self._c1 = self.canvas.callbacks.connect(', '                \"motion_notify_event\", self.on_motion)', '            self.save_offset()', '', '    def on_release(self, event):', '        self._update_canvas()', '        if self._check_still_parented() and self.got_artist:', '            self.finalize_offset()', '            self.got_artist = False', '            self.canvas.mpl_disconnect(self._c1)', '', '            if self._use_blit:', '                self.ref_artist.set_animated(False)', '', '    def _check_still_parented(self):', '        if self.ref_artist.figure is None:', '            self.disconnect()', '            return False', '        else:', '            return True', '', '    def disconnect(self):', '        \"\"\"Disconnect the callbacks.\"\"\"', \"        if getattr(self.ref_artist, 'figure', None) is not None:\", '            self._update_canvas()', '        if self.canvas is None:', '            return', '        for cid in self.cids:', '            self.canvas.mpl_disconnect(cid)', '        try:', '            c1 = self._c1', '        except AttributeError:', '            pass', '        else:', '            self.canvas.mpl_disconnect(c1)', '', '    def save_offset(self):', '        pass', '', '    def update_offset(self, dx, dy):', '        pass', '', '    def finalize_offset(self):', '        pass', '', '', 'class DraggableOffsetBox']\n...\\n(Excerpt lines: 149 )\nRemaining escaped quotes count: 0\n</output>",
+      "timestamp": 1765479900.7993996
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: With the functional check passing, I should ensure the edited source file compiles cleanly (no remaining syntax errors) and is the only change. I\u2019ll run Python\u2019s bytecode compilation on the modified module to validate syntax.\n\n```bash\ncd /testbed && python -m py_compile lib/matplotlib/offsetbox.py\n```",
+      "timestamp": 1765479930.8666947,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgGE5fY7vFVJQBFAYtA7glM48NWp",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: With the functional check passing, I should ensure the edited source file compiles cleanly (no remaining syntax errors) and is the only change. I\u2019ll run Python\u2019s bytecode compilation on the modified module to validate syntax.\n\n```bash\ncd /testbed && python -m py_compile lib/matplotlib/offsetbox.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479902,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 22105,
+            "completion_tokens": 1371,
+            "total_tokens": 23476,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1290,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 20096
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.025092549999999998
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765479931.12129
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now I\u2019ll review the git diff to confirm only the intended non-test source changes were made, and then stage everything for submission.\n\n```bash\ncd /testbed && git diff\n```",
+      "timestamp": 1765479932.7647533,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgGhfeubHtCWq5heFygArUygeGw8",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now I\u2019ll review the git diff to confirm only the intended non-test source changes were made, and then stage everything for submission.\n\n```bash\ncd /testbed && git diff\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479931,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 22202,
+            "completion_tokens": 45,
+            "total_tokens": 22247,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0394835
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndiff --git a/lib/matplotlib/offsetbox.py b/lib/matplotlib/offsetbox.py\nindex 1dee8a23d9..4edf58ff4c 100644\n--- a/lib/matplotlib/offsetbox.py\n+++ b/lib/matplotlib/offsetbox.py\n@@ -1505,8 +1505,9 @@ class DraggableBase:\n         if not ref_artist.pickable():\n             ref_artist.set_picker(True)\n         self.got_artist = False\n+        self._use_blit_requested = use_blit\n         self.canvas = self.ref_artist.figure.canvas\n-        self._use_blit = use_blit and self.canvas.supports_blit\n+        self._use_blit = self._use_blit_requested and self.canvas.supports_blit\n         self.cids = [\n             self.canvas.callbacks._connect_picklable(\n                 'pick_event', self.on_pick),\n@@ -1514,7 +1515,38 @@ class DraggableBase:\n                 'button_release_event', self.on_release),\n         ]\n \n+    def __getstate__(self):\n+        state = self.__dict__.copy()\n+        # The canvas may be a GUI canvas (e.g. QtAgg), which is not picklable.\n+        state['canvas'] = None\n+        # Transient interaction state / renderer-dependent caches.\n+        state['got_artist'] = False\n+        state.pop('background', None)\n+        state.pop('_c1', None)\n+        state.pop('mouse_x', None)\n+        state.pop('mouse_y', None)\n+        return state\n+\n+    def __setstate__(self, state):\n+        self.__dict__.update(state)\n+        # Backward-compat: older pickles don't have _use_blit_requested.\n+        if not hasattr(self, '_use_blit_requested'):\n+            self._use_blit_requested = getattr(self, '_use_blit', False)\n+        self.got_artist = False\n+        self._update_canvas()\n+\n+    def _update_canvas(self):\n+        \"\"\"Refresh the cached canvas reference (e.g. after backend changes).\"\"\"\n+        fig = getattr(self.ref_artist, 'figure', None)\n+        canvas = getattr(fig, 'canvas', None) if fig is not None else None\n+        if canvas is not None:\n+            self.canvas = canvas\n+            self._use_blit = self._use_blit_requested and canvas.supports_blit\n+        else:\n+            self._use_blit = False\n+\n     def on_motion(self, evt):\n+        self._update_canvas()\n         if self._check_still_parented() and self.got_artist:\n             dx = evt.x - self.mouse_x\n             dy = evt.y - self.mouse_y\n@@ -1528,6 +1560,7 @@ class DraggableBase:\n                 self.canvas.draw()\n \n     def on_pick(self, evt):\n+        self._update_canvas()\n         if self._check_still_parented() and evt.artist == self.ref_artist:\n             self.mouse_x = evt.mouseevent.x\n             self.mouse_y = evt.mouseevent.y\n@@ -1540,11 +1573,12 @@ class DraggableBase:\n                 self.ref_artist.draw(\n                     self.ref_artist.figure._get_renderer())\n                 self.canvas.blit()\n-            self._c1 = self.canvas.callbacks._connect_picklable(\n+            self._c1 = self.canvas.callbacks.connect(\n                 \"motion_notify_event\", self.on_motion)\n             self.save_offset()\n \n     def on_release(self, event):\n+        self._update_canvas()\n         if self._check_still_parented() and self.got_artist:\n             self.finalize_offset()\n             self.got_artist = False\n@@ -1562,6 +1596,10 @@ class DraggableBase:\n \n     def disconnect(self):\n         \"\"\"Disconnect the callbacks.\"\"\"\n+        if getattr(self.ref_artist, 'figure', None) is not None:\n+            self._update_canvas()\n+        if self.canvas is None:\n+            return\n         for cid in self.cids:\n             self.canvas.mpl_disconnect(cid)\n         try:\n</output>",
+      "timestamp": 1765479932.9344351
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The diff looks correct and limited to the draggable helper logic. I\u2019ll now stage the changes and output the final cached diff for submission as required.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cd /testbed && git add -A && git diff --cached\n```",
+      "timestamp": 1765479942.066297,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgGqFJ5QgJ6R8TFFbkquMllcjBui",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The diff looks correct and limited to the draggable helper logic. I\u2019ll now stage the changes and output the final cached diff for submission as required.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cd /testbed && git add -A && git diff --cached\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479940,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 23146,
+            "completion_tokens": 64,
+            "total_tokens": 23210,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0414015
+      }
+    },
+    {
+      "role": "user",
+      "content": "diff --git a/lib/matplotlib/offsetbox.py b/lib/matplotlib/offsetbox.py\nindex 1dee8a23d9..4edf58ff4c 100644\n--- a/lib/matplotlib/offsetbox.py\n+++ b/lib/matplotlib/offsetbox.py\n@@ -1505,8 +1505,9 @@ class DraggableBase:\n         if not ref_artist.pickable():\n             ref_artist.set_picker(True)\n         self.got_artist = False\n+        self._use_blit_requested = use_blit\n         self.canvas = self.ref_artist.figure.canvas\n-        self._use_blit = use_blit and self.canvas.supports_blit\n+        self._use_blit = self._use_blit_requested and self.canvas.supports_blit\n         self.cids = [\n             self.canvas.callbacks._connect_picklable(\n                 'pick_event', self.on_pick),\n@@ -1514,7 +1515,38 @@ class DraggableBase:\n                 'button_release_event', self.on_release),\n         ]\n \n+    def __getstate__(self):\n+        state = self.__dict__.copy()\n+        # The canvas may be a GUI canvas (e.g. QtAgg), which is not picklable.\n+        state['canvas'] = None\n+        # Transient interaction state / renderer-dependent caches.\n+        state['got_artist'] = False\n+        state.pop('background', None)\n+        state.pop('_c1', None)\n+        state.pop('mouse_x', None)\n+        state.pop('mouse_y', None)\n+        return state\n+\n+    def __setstate__(self, state):\n+        self.__dict__.update(state)\n+        # Backward-compat: older pickles don't have _use_blit_requested.\n+        if not hasattr(self, '_use_blit_requested'):\n+            self._use_blit_requested = getattr(self, '_use_blit', False)\n+        self.got_artist = False\n+        self._update_canvas()\n+\n+    def _update_canvas(self):\n+        \"\"\"Refresh the cached canvas reference (e.g. after backend changes).\"\"\"\n+        fig = getattr(self.ref_artist, 'figure', None)\n+        canvas = getattr(fig, 'canvas', None) if fig is not None else None\n+        if canvas is not None:\n+            self.canvas = canvas\n+            self._use_blit = self._use_blit_requested and canvas.supports_blit\n+        else:\n+            self._use_blit = False\n+\n     def on_motion(self, evt):\n+        self._update_canvas()\n         if self._check_still_parented() and self.got_artist:\n             dx = evt.x - self.mouse_x\n             dy = evt.y - self.mouse_y\n@@ -1528,6 +1560,7 @@ class DraggableBase:\n                 self.canvas.draw()\n \n     def on_pick(self, evt):\n+        self._update_canvas()\n         if self._check_still_parented() and evt.artist == self.ref_artist:\n             self.mouse_x = evt.mouseevent.x\n             self.mouse_y = evt.mouseevent.y\n@@ -1540,11 +1573,12 @@ class DraggableBase:\n                 self.ref_artist.draw(\n                     self.ref_artist.figure._get_renderer())\n                 self.canvas.blit()\n-            self._c1 = self.canvas.callbacks._connect_picklable(\n+            self._c1 = self.canvas.callbacks.connect(\n                 \"motion_notify_event\", self.on_motion)\n             self.save_offset()\n \n     def on_release(self, event):\n+        self._update_canvas()\n         if self._check_still_parented() and self.got_artist:\n             self.finalize_offset()\n             self.got_artist = False\n@@ -1562,6 +1596,10 @@ class DraggableBase:\n \n     def disconnect(self):\n         \"\"\"Disconnect the callbacks.\"\"\"\n+        if getattr(self.ref_artist, 'figure', None) is not None:\n+            self._update_canvas()\n+        if self.canvas is None:\n+            return\n         for cid in self.cids:\n             self.canvas.mpl_disconnect(cid)\n         try:\n",
+      "timestamp": 1765479942.7245166
+    }
+  ],
+  "trajectory_format": "mini-swe-agent-1",
+  "instance_id": "matplotlib__matplotlib-25311"
+}

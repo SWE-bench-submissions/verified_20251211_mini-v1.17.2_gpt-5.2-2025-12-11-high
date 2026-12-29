@@ -1,0 +1,58 @@
+diff --git a/sympy/physics/units/unitsystem.py b/sympy/physics/units/unitsystem.py
+index 3daf84c108..d9ae0c0b09 100644
+--- a/sympy/physics/units/unitsystem.py
++++ b/sympy/physics/units/unitsystem.py
+@@ -190,10 +190,49 @@ def _collect_factor_and_dimension(self, expr):
+                 dim /= idim**count
+             return factor, dim
+         elif isinstance(expr, Function):
+-            fds = [self._collect_factor_and_dimension(
+-                arg) for arg in expr.args]
+-            return (expr.func(*(f[0] for f in fds)),
+-                    *(d[1] for d in fds))
++            fds = [self._collect_factor_and_dimension(arg) for arg in expr.args]
++            factors = [fd[0] for fd in fds]
++            dims = [fd[1] for fd in fds]
++            factor = expr.func(*factors)
++
++            dim_sys = self.get_dimension_system()
++
++            # Try to determine the resulting dimension by evaluating the
++            # function on dimension arguments where dimensionless inputs are
++            # replaced by 1. This mirrors the DimensionSystem behavior and
++            # allows simplifications like exp(1) -> E or atan2(L, L) -> pi/4.
++            dim_args = [S.One if dim_sys.is_dimensionless(d) else d for d in dims]
++            dim_result = expr.func(*dim_args)
++
++            if isinstance(dim_result, Dimension):
++                return factor, dim_result
++
++            if getattr(dim_result, "func", None) != expr.func:
++                _, dim = self._collect_factor_and_dimension(dim_result)
++                if dim_sys.is_dimensionless(dim):
++                    dim = Dimension(1)
++                return factor, dim
++
++            # If the function did not simplify, then enforce the usual
++            # dimensionality constraints for transcendental functions.
++            from sympy.functions.elementary.trigonometric import TrigonometricFunction
++            if isinstance(expr, TrigonometricFunction):
++                if not dims:
++                    return factor, Dimension(1)
++                arg_dim = dims[0]
++                if dim_sys.is_dimensionless(arg_dim) or dim_sys.equivalent_dims(arg_dim, Dimension('angle')):
++                    return factor, Dimension(1)
++                raise ValueError(
++                    "The input argument for the function {} must be dimensionless "
++                    "or have dimensions of angle.".format(expr.func)
++                )
++
++            if all(dim_sys.is_dimensionless(d) for d in dims):
++                return factor, Dimension(1)
++
++            raise ValueError(
++                "The input arguments for the function {} must be dimensionless.".format(expr.func)
++            )
+         elif isinstance(expr, Dimension):
+             return S.One, expr
+         else:

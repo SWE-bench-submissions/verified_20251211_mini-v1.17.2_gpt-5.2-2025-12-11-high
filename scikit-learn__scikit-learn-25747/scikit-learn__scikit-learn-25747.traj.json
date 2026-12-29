@@ -1,0 +1,485 @@
+{
+  "info": {
+    "exit_status": "Submitted",
+    "submission": "diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py\nindex 335773c6a..e22d1ca58 100644\n--- a/sklearn/utils/_set_output.py\n+++ b/sklearn/utils/_set_output.py\n@@ -16,12 +16,18 @@ def _wrap_in_pandas_container(\n     \"\"\"Create a Pandas DataFrame.\n \n     If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed\n-    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with\n-    `columns` and `index`.\n+    inplace when compatible. If `data_to_wrap` is a ndarray, then a new DataFrame\n+    is created with `columns` and, when compatible, `index`.\n+\n+    Unlike most scikit-learn transformers, some transformers can change the number\n+    of rows (e.g. aggregations). In such cases, setting the output index to the\n+    original input index is not possible. When the provided `index` length does\n+    not match the number of output rows, the output index is left unchanged (for\n+    DataFrame/Series) or omitted (for array-like outputs).\n \n     Parameters\n     ----------\n-    data_to_wrap : {ndarray, dataframe}\n+    data_to_wrap : {ndarray, dataframe, series}\n         Data to be wrapped as pandas dataframe.\n \n     columns : callable, ndarray, or None\n@@ -34,7 +40,8 @@ def _wrap_in_pandas_container(\n         `range(n_features)`.\n \n     index : array-like, default=None\n-        Index for data.\n+        Index for data. Only applied when its length matches the number of output\n+        rows.\n \n     Returns\n     -------\n@@ -52,13 +59,36 @@ def _wrap_in_pandas_container(\n \n     pd = check_pandas_support(\"Setting output container to 'pandas'\")\n \n+    def _index_is_compatible(index, n_rows):\n+        if index is None:\n+            return False\n+        try:\n+            return len(index) == n_rows\n+        except Exception:\n+            return False\n+\n+    # Normalize Series to DataFrame to guarantee 2D output for downstream.\n+    if isinstance(data_to_wrap, pd.Series):\n+        data_to_wrap = data_to_wrap.to_frame()\n+\n     if isinstance(data_to_wrap, pd.DataFrame):\n         if columns is not None:\n             data_to_wrap.columns = columns\n-        if index is not None:\n+        # Only override the index when the output is row-preserving.\n+        if _index_is_compatible(index, data_to_wrap.shape[0]):\n             data_to_wrap.index = index\n         return data_to_wrap\n \n+    # For array-like outputs, only pass index when compatible to avoid\n+    # unexpected reindexing / errors for non row-preserving transforms.\n+    if index is not None:\n+        try:\n+            n_rows = data_to_wrap.shape[0]\n+        except Exception:\n+            n_rows = None\n+        if n_rows is None or not _index_is_compatible(index, n_rows):\n+            index = None\n+\n     return pd.DataFrame(data_to_wrap, index=index, columns=columns)\n \n \n",
+    "model_stats": {
+      "instance_cost": 0.1551151,
+      "api_calls": 8
+    },
+    "mini_version": "1.17.2",
+    "config": {
+      "agent": {
+        "system_template": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.\n",
+        "instance_template": "<pr_description>\nConsider the following PR description:\n{{task}}\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>\n",
+        "timeout_template": "The last command <command>{{action['action']}}</command> timed out and has been killed.\nThe output of the command was:\n <output>\n{{output}}\n</output>\nPlease try another command and make sure to avoid those requiring interactive input.",
+        "format_error_template": "Please always provide EXACTLY ONE action in triple backticks, found {{actions|length}} actions.\n\nPlease format your action in triple backticks as shown in <response_example>.\n\n<response_example>\nHere are some thoughts about why you want to perform the action.\n\n```bash\n<action>\n```\n</response_example>\n\nIf you have completed your assignment, please consult the first message about how to\nsubmit your solution (you will not be able to continue working on this task after that).\n",
+        "action_observation_template": "<returncode>{{output.returncode}}</returncode>\n{% if output.output | length < 10000 -%}\n<output>\n{{ output.output -}}\n</output>\n{%- else -%}\n<warning>\nThe output of your last command was too long.\nPlease try a different command that produces less output.\nIf you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.\nIf you're using grep or find and it produced too much output, you can use a more selective search pattern.\nIf you really need to see something from the full command's output, you can redirect output to a file and then search in that file.\n</warning>\n{%- set elided_chars = output.output | length - 10000 -%}\n<output_head>\n{{ output.output[:5000] }}\n</output_head>\n<elided_chars>\n{{ elided_chars }} characters elided\n</elided_chars>\n<output_tail>\n{{ output.output[-5000:] }}\n</output_tail>\n{%- endif -%}\n",
+        "action_regex": "```bash\\s*\\n(.*?)\\n```",
+        "step_limit": 250,
+        "cost_limit": 3.0
+      },
+      "model": {
+        "model_name": "@openai/gpt-5.2-2025-12-11",
+        "model_kwargs": {
+          "reasoning_effort": "high"
+        },
+        "litellm_model_registry": "/home/klieret/litellm_model_registry.json",
+        "litellm_model_name_override": "",
+        "set_cache_control": null,
+        "cost_tracking": "default"
+      },
+      "environment": {
+        "image": "docker.io/swebench/sweb.eval.x86_64.scikit-learn_1776_scikit-learn-25747:latest",
+        "cwd": "/testbed",
+        "env": {
+          "PAGER": "cat",
+          "MANPAGER": "cat",
+          "LESS": "-R",
+          "PIP_PROGRESS_BAR": "off",
+          "TQDM_DISABLE": "1"
+        },
+        "forward_env": [],
+        "timeout": 60,
+        "executable": "docker",
+        "run_args": [
+          "--rm"
+        ],
+        "container_timeout": "2h",
+        "pull_timeout": 120
+      },
+      "agent_type": "minisweagent.run.extra.swebench.ProgressTrackingAgent",
+      "model_type": "minisweagent.models.portkey_model.PortkeyModel",
+      "environment_type": "minisweagent.environments.docker.DockerEnvironment"
+    }
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.",
+      "timestamp": 1765479806.5567935
+    },
+    {
+      "role": "user",
+      "content": "<pr_description>\nConsider the following PR description:\nFeatureUnion not working when aggregating data and pandas transform output selected\n### Describe the bug\n\nI would like to use `pandas` transform output and use a custom transformer in a feature union which aggregates data. When I'm using this combination I got an error. When I use default `numpy` output it works fine.\n\n### Steps/Code to Reproduce\n\n```python\r\nimport pandas as pd\r\nfrom sklearn.base import BaseEstimator, TransformerMixin\r\nfrom sklearn import set_config\r\nfrom sklearn.pipeline import make_union\r\n\r\nindex = pd.date_range(start=\"2020-01-01\", end=\"2020-01-05\", inclusive=\"left\", freq=\"H\")\r\ndata = pd.DataFrame(index=index, data=[10] * len(index), columns=[\"value\"])\r\ndata[\"date\"] = index.date\r\n\r\n\r\nclass MyTransformer(BaseEstimator, TransformerMixin):\r\n    def fit(self, X: pd.DataFrame, y: pd.Series | None = None, **kwargs):\r\n        return self\r\n\r\n    def transform(self, X: pd.DataFrame, y: pd.Series | None = None) -> pd.DataFrame:\r\n        return X[\"value\"].groupby(X[\"date\"]).sum()\r\n\r\n\r\n# This works.\r\nset_config(transform_output=\"default\")\r\nprint(make_union(MyTransformer()).fit_transform(data))\r\n\r\n# This does not work.\r\nset_config(transform_output=\"pandas\")\r\nprint(make_union(MyTransformer()).fit_transform(data))\r\n```\n\n### Expected Results\n\nNo error is thrown when using `pandas` transform output.\n\n### Actual Results\n\n```python\r\n---------------------------------------------------------------------------\r\nValueError                                Traceback (most recent call last)\r\nCell In[5], line 25\r\n     23 # This does not work.\r\n     24 set_config(transform_output=\"pandas\")\r\n---> 25 print(make_union(MyTransformer()).fit_transform(data))\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/sklearn/utils/_set_output.py:150, in _wrap_method_output.<locals>.wrapped(self, X, *args, **kwargs)\r\n    143 if isinstance(data_to_wrap, tuple):\r\n    144     # only wrap the first output for cross decomposition\r\n    145     return (\r\n    146         _wrap_data_with_container(method, data_to_wrap[0], X, self),\r\n    147         *data_to_wrap[1:],\r\n    148     )\r\n--> 150 return _wrap_data_with_container(method, data_to_wrap, X, self)\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/sklearn/utils/_set_output.py:130, in _wrap_data_with_container(method, data_to_wrap, original_input, estimator)\r\n    127     return data_to_wrap\r\n    129 # dense_config == \"pandas\"\r\n--> 130 return _wrap_in_pandas_container(\r\n    131     data_to_wrap=data_to_wrap,\r\n    132     index=getattr(original_input, \"index\", None),\r\n    133     columns=estimator.get_feature_names_out,\r\n    134 )\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/sklearn/utils/_set_output.py:59, in _wrap_in_pandas_container(data_to_wrap, columns, index)\r\n     57         data_to_wrap.columns = columns\r\n     58     if index is not None:\r\n---> 59         data_to_wrap.index = index\r\n     60     return data_to_wrap\r\n     62 return pd.DataFrame(data_to_wrap, index=index, columns=columns)\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/pandas/core/generic.py:5588, in NDFrame.__setattr__(self, name, value)\r\n   5586 try:\r\n   5587     object.__getattribute__(self, name)\r\n-> 5588     return object.__setattr__(self, name, value)\r\n   5589 except AttributeError:\r\n   5590     pass\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/pandas/_libs/properties.pyx:70, in pandas._libs.properties.AxisProperty.__set__()\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/pandas/core/generic.py:769, in NDFrame._set_axis(self, axis, labels)\r\n    767 def _set_axis(self, axis: int, labels: Index) -> None:\r\n    768     labels = ensure_index(labels)\r\n--> 769     self._mgr.set_axis(axis, labels)\r\n    770     self._clear_item_cache()\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/pandas/core/internals/managers.py:214, in BaseBlockManager.set_axis(self, axis, new_labels)\r\n    212 def set_axis(self, axis: int, new_labels: Index) -> None:\r\n    213     # Caller is responsible for ensuring we have an Index object.\r\n--> 214     self._validate_set_axis(axis, new_labels)\r\n    215     self.axes[axis] = new_labels\r\n\r\nFile ~/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/pandas/core/internals/base.py:69, in DataManager._validate_set_axis(self, axis, new_labels)\r\n     66     pass\r\n     68 elif new_len != old_len:\r\n---> 69     raise ValueError(\r\n     70         f\"Length mismatch: Expected axis has {old_len} elements, new \"\r\n     71         f\"values have {new_len} elements\"\r\n     72     )\r\n\r\nValueError: Length mismatch: Expected axis has 4 elements, new values have 96 elements\r\n```\n\n### Versions\n\n```shell\nSystem:\r\n    python: 3.10.6 (main, Aug 30 2022, 05:11:14) [Clang 13.0.0 (clang-1300.0.29.30)]\r\nexecutable: /Users/macbookpro/.local/share/virtualenvs/3e_VBrf2/bin/python\r\n   machine: macOS-11.3-x86_64-i386-64bit\r\n\r\nPython dependencies:\r\n      sklearn: 1.2.1\r\n          pip: 22.3.1\r\n   setuptools: 67.3.2\r\n        numpy: 1.23.5\r\n        scipy: 1.10.1\r\n       Cython: None\r\n       pandas: 1.4.4\r\n   matplotlib: 3.7.0\r\n       joblib: 1.2.0\r\nthreadpoolctl: 3.1.0\r\n\r\nBuilt with OpenMP: True\r\n\r\nthreadpoolctl info:\r\n       user_api: blas\r\n   internal_api: openblas\r\n         prefix: libopenblas\r\n       filepath: /Users/macbookpro/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/numpy/.dylibs/libopenblas64_.0.dylib\r\n        version: 0.3.20\r\nthreading_layer: pthreads\r\n   architecture: Haswell\r\n    num_threads: 4\r\n\r\n       user_api: openmp\r\n   internal_api: openmp\r\n         prefix: libomp\r\n       filepath: /Users/macbookpro/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/sklearn/.dylibs/libomp.dylib\r\n        version: None\r\n    num_threads: 8\r\n\r\n       user_api: blas\r\n   internal_api: openblas\r\n         prefix: libopenblas\r\n       filepath: /Users/macbookpro/.local/share/virtualenvs/3e_VBrf2/lib/python3.10/site-packages/scipy/.dylibs/libopenblas.0.dylib\r\n        version: 0.3.18\r\nthreading_layer: pthreads\r\n   architecture: Haswell\r\n    num_threads: 4\n```\n\n\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>",
+      "timestamp": 1765479806.5579114
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to inspect the repository structure and locate the scikit-learn set_output/FeatureUnion implementation involved in the traceback. I'll start by listing files under the working directory to find the relevant source tree.\n\n```bash\nls -la\n```",
+      "timestamp": 1765479812.6537347,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgEgPcYDaHBYC2T2qjYe1JnfbNot",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to inspect the repository structure and locate the scikit-learn set_output/FeatureUnion implementation involved in the traceback. I'll start by listing files under the working directory to find the relevant source tree.\n\n```bash\nls -la\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479806,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 2895,
+            "completion_tokens": 318,
+            "total_tokens": 3213,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 255,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00863625
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ntotal 176\ndrwxrwxrwx  1 root root  4096 Nov 22  2024 .\ndrwxr-xr-x  1 root root  4096 Dec 11 19:03 ..\ndrwxrwxrwx  2 root root  4096 Nov 22  2024 .binder\ndrwxrwxrwx  2 root root  4096 Nov 22  2024 .circleci\n-rw-r--r--  1 root root  1392 Nov 22  2024 .cirrus.star\n-rw-r--r--  1 root root   921 Nov 22  2024 .codecov.yml\n-rw-r--r--  1 root root   150 Nov 22  2024 .coveragerc\ndrwxrwxrwx  8 root root  4096 Nov 22  2024 .git\n-rw-r--r--  1 root root   844 Nov 22  2024 .git-blame-ignore-revs\ndrwxrwxrwx  5 root root  4096 Nov 22  2024 .github\n-rw-r--r--  1 root root  1883 Nov 22  2024 .gitignore\n-rw-r--r--  1 root root  7263 Nov 22  2024 .mailmap\n-rw-r--r--  1 root root   547 Nov 22  2024 .pre-commit-config.yaml\n-rw-r--r--  1 root root   645 Nov 22  2024 CODE_OF_CONDUCT.md\n-rw-r--r--  1 root root  2109 Nov 22  2024 CONTRIBUTING.md\n-rw-r--r--  1 root root  1532 Nov 22  2024 COPYING\n-rw-r--r--  1 root root   971 Nov 22  2024 MANIFEST.in\n-rw-r--r--  1 root root  1567 Nov 22  2024 Makefile\n-rw-r--r--  1 root root  7688 Nov 22  2024 README.rst\n-rw-r--r--  1 root root   692 Nov 22  2024 SECURITY.md\ndrwxrwxrwx  3 root root  4096 Nov 22  2024 asv_benchmarks\n-rw-r--r--  1 root root  9818 Nov 22  2024 azure-pipelines.yml\ndrwxrwxrwx  2 root root  4096 Nov 22  2024 benchmarks\ndrwxr-xr-x  4 root root  4096 Nov 22  2024 build\ndrwxrwxrwx  7 root root  4096 Nov 22  2024 build_tools\n-rw-r--r--  1 root root   388 Nov 22  2024 conftest.py\ndrwxrwxrwx 16 root root  4096 Nov 22  2024 doc\ndrwxrwxrwx 33 root root  4096 Nov 22  2024 examples\ndrwxrwxrwx  2 root root  4096 Nov 22  2024 maint_tools\n-rw-r--r--  1 root root  1275 Nov 22  2024 pyproject.toml\ndrwxr-xr-x  2 root root  4096 Nov 22  2024 scikit_learn.egg-info\n-rw-r--r--  1 root root  3142 Nov 22  2024 setup.cfg\n-rwxr-xr-x  1 root root 25301 Nov 22  2024 setup.py\ndrwxrwxrwx 33 root root  4096 Nov 22  2024 sklearn\n</output>",
+      "timestamp": 1765479815.428596
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The traceback points to `sklearn/utils/_set_output.py` where pandas wrapping forces the output index to match the input index. To implement a robust fix, I need to inspect that module (and possibly `FeatureUnion` behavior) in this repo. I\u2019ll open the relevant file around `_wrap_in_pandas_container`.\n\n```bash\npython -c \"import pathlib; p=pathlib.Path('sklearn/utils/_set_output.py'); print(p); print(p.read_text().splitlines()[1:220])\"\n```",
+      "timestamp": 1765479836.523132,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgEpcJHFSmvWPRoS2vcSbOWY6njB",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The traceback points to `sklearn/utils/_set_output.py` where pandas wrapping forces the output index to match the input index. To implement a robust fix, I need to inspect that module (and possibly `FeatureUnion` behavior) in this repo. I\u2019ll open the relevant file around `_wrap_in_pandas_container`.\n\n```bash\npython -c \"import pathlib; p=pathlib.Path('sklearn/utils/_set_output.py'); print(p); print(p.read_text().splitlines()[1:220])\"\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479815,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 3843,
+            "completion_tokens": 879,
+            "total_tokens": 4722,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 760,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.01736525
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nsklearn/utils/_set_output.py\n['', 'from scipy.sparse import issparse', '', 'from . import check_pandas_support', 'from .._config import get_config', 'from ._available_if import available_if', '', '', 'def _wrap_in_pandas_container(', '    data_to_wrap,', '    *,', '    columns,', '    index=None,', '):', '    \"\"\"Create a Pandas DataFrame.', '', '    If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed', '    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with', '    `columns` and `index`.', '', '    Parameters', '    ----------', '    data_to_wrap : {ndarray, dataframe}', '        Data to be wrapped as pandas dataframe.', '', '    columns : callable, ndarray, or None', '        The column names or a callable that returns the column names. The', '        callable is useful if the column names require some computation.', '        If `columns` is a callable that raises an error, `columns` will have', '        the same semantics as `None`. If `None` and `data_to_wrap` is already a', '        dataframe, then the column names are not changed. If `None` and', '        `data_to_wrap` is **not** a dataframe, then columns are', '        `range(n_features)`.', '', '    index : array-like, default=None', '        Index for data.', '', '    Returns', '    -------', '    dataframe : DataFrame', '        Container with column names or unchanged `output`.', '    \"\"\"', '    if issparse(data_to_wrap):', '        raise ValueError(\"Pandas output does not support sparse data.\")', '', '    if callable(columns):', '        try:', '            columns = columns()', '        except Exception:', '            columns = None', '', '    pd = check_pandas_support(\"Setting output container to \\'pandas\\'\")', '', '    if isinstance(data_to_wrap, pd.DataFrame):', '        if columns is not None:', '            data_to_wrap.columns = columns', '        if index is not None:', '            data_to_wrap.index = index', '        return data_to_wrap', '', '    return pd.DataFrame(data_to_wrap, index=index, columns=columns)', '', '', 'def _get_output_config(method, estimator=None):', '    \"\"\"Get output config based on estimator and global configuration.', '', '    Parameters', '    ----------', '    method : {\"transform\"}', \"        Estimator's method for which the output container is looked up.\", '', '    estimator : estimator instance or None', '        Estimator to get the output configuration from. If `None`, check global', '        configuration is used.', '', '    Returns', '    -------', '    config : dict', '        Dictionary with keys:', '', '        - \"dense\": specifies the dense container for `method`. This can be', '          `\"default\"` or `\"pandas\"`.', '    \"\"\"', '    est_sklearn_output_config = getattr(estimator, \"_sklearn_output_config\", {})', '    if method in est_sklearn_output_config:', '        dense_config = est_sklearn_output_config[method]', '    else:', '        dense_config = get_config()[f\"{method}_output\"]', '', '    if dense_config not in {\"default\", \"pandas\"}:', '        raise ValueError(', '            f\"output config must be \\'default\\' or \\'pandas\\' got {dense_config}\"', '        )', '', '    return {\"dense\": dense_config}', '', '', 'def _wrap_data_with_container(method, data_to_wrap, original_input, estimator):', '    \"\"\"Wrap output with container based on an estimator\\'s or global config.', '', '    Parameters', '    ----------', '    method : {\"transform\"}', \"        Estimator's method to get container output for.\", '', '    data_to_wrap : {ndarray, dataframe}', '        Data to wrap with container.', '', '    original_input : {ndarray, dataframe}', '        Original input of function.', '', '    estimator : estimator instance', '        Estimator with to get the output configuration from.', '', '    Returns', '    -------', '    output : {ndarray, dataframe}', '        If the output config is \"default\" or the estimator is not configured', '        for wrapping return `data_to_wrap` unchanged.', '        If the output config is \"pandas\", return `data_to_wrap` as a pandas', '        DataFrame.', '    \"\"\"', '    output_config = _get_output_config(method, estimator)', '', '    if output_config[\"dense\"] == \"default\" or not _auto_wrap_is_configured(estimator):', '        return data_to_wrap', '', '    # dense_config == \"pandas\"', '    return _wrap_in_pandas_container(', '        data_to_wrap=data_to_wrap,', '        index=getattr(original_input, \"index\", None),', '        columns=estimator.get_feature_names_out,', '    )', '', '', 'def _wrap_method_output(f, method):', '    \"\"\"Wrapper used by `_SetOutputMixin` to automatically wrap methods.\"\"\"', '', '    @wraps(f)', '    def wrapped(self, X, *args, **kwargs):', '        data_to_wrap = f(self, X, *args, **kwargs)', '        if isinstance(data_to_wrap, tuple):', '            # only wrap the first output for cross decomposition', '            return (', '                _wrap_data_with_container(method, data_to_wrap[0], X, self),', '                *data_to_wrap[1:],', '            )', '', '        return _wrap_data_with_container(method, data_to_wrap, X, self)', '', '    return wrapped', '', '', 'def _auto_wrap_is_configured(estimator):', '    \"\"\"Return True if estimator is configured for auto-wrapping the transform method.', '', '    `_SetOutputMixin` sets `_sklearn_auto_wrap_output_keys` to `set()` if auto wrapping', '    is manually disabled.', '    \"\"\"', '    auto_wrap_output_keys = getattr(estimator, \"_sklearn_auto_wrap_output_keys\", set())', '    return (', '        hasattr(estimator, \"get_feature_names_out\")', '        and \"transform\" in auto_wrap_output_keys', '    )', '', '', 'class _SetOutputMixin:', '    \"\"\"Mixin that dynamically wraps methods to return container based on config.', '', '    Currently `_SetOutputMixin` wraps `transform` and `fit_transform` and configures', '    it based on `set_output` of the global configuration.', '', '    `set_output` is only defined if `get_feature_names_out` is defined and', '    `auto_wrap_output_keys` is the default value.', '    \"\"\"', '', '    def __init_subclass__(cls, auto_wrap_output_keys=(\"transform\",), **kwargs):', '        super().__init_subclass__(**kwargs)', '', \"        # Dynamically wraps `transform` and `fit_transform` and configure it's\", '        # output based on `set_output`.', '        if not (', '            isinstance(auto_wrap_output_keys, tuple) or auto_wrap_output_keys is None', '        ):', '            raise ValueError(\"auto_wrap_output_keys must be None or a tuple of keys.\")', '', '        if auto_wrap_output_keys is None:', '            cls._sklearn_auto_wrap_output_keys = set()', '            return', '', '        # Mapping from method to key in configurations', '        method_to_key = {', '            \"transform\": \"transform\",', '            \"fit_transform\": \"transform\",', '        }', '        cls._sklearn_auto_wrap_output_keys = set()', '', '        for method, key in method_to_key.items():', '            if not hasattr(cls, method) or key not in auto_wrap_output_keys:', '                continue', '            cls._sklearn_auto_wrap_output_keys.add(key)', '', '            # Only wrap methods defined by cls itself', '            if method not in cls.__dict__:', '                continue', '            wrapped_method = _wrap_method_output(getattr(cls, method), key)', '            setattr(cls, method, wrapped_method)', '', '    @available_if(_auto_wrap_is_configured)', '    def set_output(self, *, transform=None):', '        \"\"\"Set output container.', '', '        See :ref:`sphx_glr_auto_examples_miscellaneous_plot_set_output.py`', '        for an example on how to use the API.', '', '        Parameters', '        ----------', '        transform : {\"default\", \"pandas\"}, default=None', '            Configure output of `transform` and `fit_transform`.']\n</output>",
+      "timestamp": 1765479837.0275826
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The error comes from `_wrap_in_pandas_container` forcibly setting the output index to the input index even when the transformer changes the number of rows (e.g., groupby aggregation). I\u2019ll patch `_wrap_in_pandas_container` to (1) handle `pd.Series` outputs by converting to a 2D DataFrame and (2) only apply the input index when its length matches the output\u2019s number of rows; otherwise keep the output\u2019s own index / default RangeIndex.\n\n```bash\npython - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"sklearn/utils/_set_output.py\")\ntext = path.read_text().splitlines()\n\nstart = None\nend = None\nfor i, line in enumerate(text):\n    if line.startswith(\"def _wrap_in_pandas_container(\"):\n        start = i\n        continue\n    if start is not None and i > start and line.startswith(\"def _get_output_config(\"):\n        end = i\n        break\n\nassert start is not None and end is not None, (start, end)\n\nnew_block = [\n\"def _wrap_in_pandas_container(\",\n\"    data_to_wrap,\",\n\"    *,\",\n\"    columns,\",\n\"    index=None,\",\n\"):\",\n\"    \\\"\\\"\\\"Create a Pandas DataFrame.\",\n\"\",\n\"    If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed\",\n\"    inplace when compatible. If `data_to_wrap` is a ndarray, then a new DataFrame\",\n\"    is created with `columns` and, when compatible, `index`.\",\n\"\",\n\"    Unlike most scikit-learn transformers, some transformers can change the number\",\n\"    of rows (e.g. aggregations). In such cases, setting the output index to the\",\n\"    original input index is not possible. When the provided `index` length does\",\n\"    not match the number of output rows, the output index is left unchanged (for\",\n\"    DataFrame/Series) or omitted (for array-like outputs).\",\n\"\",\n\"    Parameters\",\n\"    ----------\",\n\"    data_to_wrap : {ndarray, dataframe, series}\",\n\"        Data to be wrapped as pandas dataframe.\",\n\"\",\n\"    columns : callable, ndarray, or None\",\n\"        The column names or a callable that returns the column names. The\",\n\"        callable is useful if the column names require some computation.\",\n\"        If `columns` is a callable that raises an error, `columns` will have\",\n\"        the same semantics as `None`. If `None` and `data_to_wrap` is already a\",\n\"        dataframe, then the column names are not changed. If `None` and\",\n\"        `data_to_wrap` is **not** a dataframe, then columns are\",\n\"        `range(n_features)`.\",\n\"\",\n\"    index : array-like, default=None\",\n\"        Index for data. Only applied when its length matches the number of output\",\n\"        rows.\",\n\"\",\n\"    Returns\",\n\"    -------\",\n\"    dataframe : DataFrame\",\n\"        Container with column names or unchanged `output`.\",\n\"    \\\"\\\"\\\"\",\n\"    if issparse(data_to_wrap):\",\n\"        raise ValueError(\\\"Pandas output does not support sparse data.\\\")\",\n\"\",\n\"    if callable(columns):\",\n\"        try:\",\n\"            columns = columns()\",\n\"        except Exception:\",\n\"            columns = None\",\n\"\",\n\"    pd = check_pandas_support(\\\"Setting output container to 'pandas'\\\")\",\n\"\",\n\"    def _index_is_compatible(index, n_rows):\",\n\"        if index is None:\",\n\"            return False\",\n\"        try:\",\n\"            return len(index) == n_rows\",\n\"        except Exception:\",\n\"            return False\",\n\"\",\n\"    # Normalize Series to DataFrame to guarantee 2D output for downstream.\",\n\"    if isinstance(data_to_wrap, pd.Series):\",\n\"        data_to_wrap = data_to_wrap.to_frame()\",\n\"\",\n\"    if isinstance(data_to_wrap, pd.DataFrame):\",\n\"        if columns is not None:\",\n\"            data_to_wrap.columns = columns\",\n\"        # Only override the index when the output is row-preserving.\",\n\"        if _index_is_compatible(index, data_to_wrap.shape[0]):\",\n\"            data_to_wrap.index = index\",\n\"        return data_to_wrap\",\n\"\",\n\"    # For array-like outputs, only pass index when compatible to avoid\",\n\"    # unexpected reindexing / errors for non row-preserving transforms.\",\n\"    if index is not None:\",\n\"        try:\",\n\"            n_rows = data_to_wrap.shape[0]\",\n\"        except Exception:\",\n\"            n_rows = None\",\n\"        if n_rows is None or not _index_is_compatible(index, n_rows):\",\n\"            index = None\",\n\"\",\n\"    return pd.DataFrame(data_to_wrap, index=index, columns=columns)\",\n\"\",\n\"\",\n]\n\nupdated = text[:start] + new_block + text[end:]\npath.write_text(\"\\n\".join(updated) + \"\\n\")\nprint(f\"Patched {path} ({len(text)} -> {len(updated)} lines)\")\nPY\n```",
+      "timestamp": 1765479892.1015365,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgFBzAX0GZhLEO2M6ysNSMfOHrPD",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The error comes from `_wrap_in_pandas_container` forcibly setting the output index to the input index even when the transformer changes the number of rows (e.g., groupby aggregation). I\u2019ll patch `_wrap_in_pandas_container` to (1) handle `pd.Series` outputs by converting to a 2D DataFrame and (2) only apply the input index when its length matches the output\u2019s number of rows; otherwise keep the output\u2019s own index / default RangeIndex.\n\n```bash\npython - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"sklearn/utils/_set_output.py\")\ntext = path.read_text().splitlines()\n\nstart = None\nend = None\nfor i, line in enumerate(text):\n    if line.startswith(\"def _wrap_in_pandas_container(\"):\n        start = i\n        continue\n    if start is not None and i > start and line.startswith(\"def _get_output_config(\"):\n        end = i\n        break\n\nassert start is not None and end is not None, (start, end)\n\nnew_block = [\n\"def _wrap_in_pandas_container(\",\n\"    data_to_wrap,\",\n\"    *,\",\n\"    columns,\",\n\"    index=None,\",\n\"):\",\n\"    \\\"\\\"\\\"Create a Pandas DataFrame.\",\n\"\",\n\"    If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed\",\n\"    inplace when compatible. If `data_to_wrap` is a ndarray, then a new DataFrame\",\n\"    is created with `columns` and, when compatible, `index`.\",\n\"\",\n\"    Unlike most scikit-learn transformers, some transformers can change the number\",\n\"    of rows (e.g. aggregations). In such cases, setting the output index to the\",\n\"    original input index is not possible. When the provided `index` length does\",\n\"    not match the number of output rows, the output index is left unchanged (for\",\n\"    DataFrame/Series) or omitted (for array-like outputs).\",\n\"\",\n\"    Parameters\",\n\"    ----------\",\n\"    data_to_wrap : {ndarray, dataframe, series}\",\n\"        Data to be wrapped as pandas dataframe.\",\n\"\",\n\"    columns : callable, ndarray, or None\",\n\"        The column names or a callable that returns the column names. The\",\n\"        callable is useful if the column names require some computation.\",\n\"        If `columns` is a callable that raises an error, `columns` will have\",\n\"        the same semantics as `None`. If `None` and `data_to_wrap` is already a\",\n\"        dataframe, then the column names are not changed. If `None` and\",\n\"        `data_to_wrap` is **not** a dataframe, then columns are\",\n\"        `range(n_features)`.\",\n\"\",\n\"    index : array-like, default=None\",\n\"        Index for data. Only applied when its length matches the number of output\",\n\"        rows.\",\n\"\",\n\"    Returns\",\n\"    -------\",\n\"    dataframe : DataFrame\",\n\"        Container with column names or unchanged `output`.\",\n\"    \\\"\\\"\\\"\",\n\"    if issparse(data_to_wrap):\",\n\"        raise ValueError(\\\"Pandas output does not support sparse data.\\\")\",\n\"\",\n\"    if callable(columns):\",\n\"        try:\",\n\"            columns = columns()\",\n\"        except Exception:\",\n\"            columns = None\",\n\"\",\n\"    pd = check_pandas_support(\\\"Setting output container to 'pandas'\\\")\",\n\"\",\n\"    def _index_is_compatible(index, n_rows):\",\n\"        if index is None:\",\n\"            return False\",\n\"        try:\",\n\"            return len(index) == n_rows\",\n\"        except Exception:\",\n\"            return False\",\n\"\",\n\"    # Normalize Series to DataFrame to guarantee 2D output for downstream.\",\n\"    if isinstance(data_to_wrap, pd.Series):\",\n\"        data_to_wrap = data_to_wrap.to_frame()\",\n\"\",\n\"    if isinstance(data_to_wrap, pd.DataFrame):\",\n\"        if columns is not None:\",\n\"            data_to_wrap.columns = columns\",\n\"        # Only override the index when the output is row-preserving.\",\n\"        if _index_is_compatible(index, data_to_wrap.shape[0]):\",\n\"            data_to_wrap.index = index\",\n\"        return data_to_wrap\",\n\"\",\n\"    # For array-like outputs, only pass index when compatible to avoid\",\n\"    # unexpected reindexing / errors for non row-preserving transforms.\",\n\"    if index is not None:\",\n\"        try:\",\n\"            n_rows = data_to_wrap.shape[0]\",\n\"        except Exception:\",\n\"            n_rows = None\",\n\"        if n_rows is None or not _index_is_compatible(index, n_rows):\",\n\"            index = None\",\n\"\",\n\"    return pd.DataFrame(data_to_wrap, index=index, columns=columns)\",\n\"\",\n\"\",\n]\n\nupdated = text[:start] + new_block + text[end:]\npath.write_text(\"\\n\".join(updated) + \"\\n\")\nprint(f\"Patched {path} ({len(text)} -> {len(updated)} lines)\")\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479837,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 5851,
+            "completion_tokens": 3264,
+            "total_tokens": 9115,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2183,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 3712
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.034954849999999996
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nPatched sklearn/utils/_set_output.py (279 -> 309 lines)\n</output>",
+      "timestamp": 1765479892.58306
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now that `_wrap_in_pandas_container` no longer forces the input index when the transformer changes the number of rows, I should reproduce the original failure case to confirm the error is gone and the output remains a valid pandas object under `transform_output=\"pandas\"`.\n\n```bash\npython - <<'PY'\nimport pandas as pd\nfrom sklearn.base import BaseEstimator, TransformerMixin\nfrom sklearn import set_config\nfrom sklearn.pipeline import make_union\n\nindex = pd.date_range(start=\"2020-01-01\", end=\"2020-01-05\", inclusive=\"left\", freq=\"H\")\ndata = pd.DataFrame(index=index, data=[10] * len(index), columns=[\"value\"])\ndata[\"date\"] = index.date\n\nclass MyTransformer(BaseEstimator, TransformerMixin):\n    def fit(self, X: pd.DataFrame, y=None, **kwargs):\n        return self\n    def transform(self, X: pd.DataFrame, y=None) -> pd.DataFrame:\n        return X[\"value\"].groupby(X[\"date\"]).sum()\n\nset_config(transform_output=\"default\")\nout_default = make_union(MyTransformer()).fit_transform(data)\nprint(\"default type:\", type(out_default), \"shape:\", getattr(out_default, \"shape\", None))\nprint(out_default[:10])\n\nset_config(transform_output=\"pandas\")\nout_pd = make_union(MyTransformer()).fit_transform(data)\nprint(\"pandas type:\", type(out_pd), \"shape:\", out_pd.shape)\nprint(out_pd.head(10))\nprint(\"index length:\", len(out_pd.index), \"index sample:\", list(out_pd.index[:3]))\nPY\n```",
+      "timestamp": 1765479918.9890647,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgG4uoOgDMMfO9bSABS7P4tJHdVI",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now that `_wrap_in_pandas_container` no longer forces the input index when the transformer changes the number of rows, I should reproduce the original failure case to confirm the error is gone and the output remains a valid pandas object under `transform_output=\"pandas\"`.\n\n```bash\npython - <<'PY'\nimport pandas as pd\nfrom sklearn.base import BaseEstimator, TransformerMixin\nfrom sklearn import set_config\nfrom sklearn.pipeline import make_union\n\nindex = pd.date_range(start=\"2020-01-01\", end=\"2020-01-05\", inclusive=\"left\", freq=\"H\")\ndata = pd.DataFrame(index=index, data=[10] * len(index), columns=[\"value\"])\ndata[\"date\"] = index.date\n\nclass MyTransformer(BaseEstimator, TransformerMixin):\n    def fit(self, X: pd.DataFrame, y=None, **kwargs):\n        return self\n    def transform(self, X: pd.DataFrame, y=None) -> pd.DataFrame:\n        return X[\"value\"].groupby(X[\"date\"]).sum()\n\nset_config(transform_output=\"default\")\nout_default = make_union(MyTransformer()).fit_transform(data)\nprint(\"default type:\", type(out_default), \"shape:\", getattr(out_default, \"shape\", None))\nprint(out_default[:10])\n\nset_config(transform_output=\"pandas\")\nout_pd = make_union(MyTransformer()).fit_transform(data)\nprint(\"pandas type:\", type(out_pd), \"shape:\", out_pd.shape)\nprint(out_pd.head(10))\nprint(\"index length:\", len(out_pd.index), \"index sample:\", list(out_pd.index[:3]))\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479892,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6962,
+            "completion_tokens": 1566,
+            "total_tokens": 8528,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1226,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0293475
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndefault type: <class 'numpy.ndarray'> shape: (4,)\n[240 240 240 240]\npandas type: <class 'pandas.core.frame.DataFrame'> shape: (4, 1)\n            value\ndate             \n2020-01-01    240\n2020-01-02    240\n2020-01-03    240\n2020-01-04    240\nindex length: 4 index sample: [datetime.date(2020, 1, 1), datetime.date(2020, 1, 2), datetime.date(2020, 1, 3)]\n</output>",
+      "timestamp": 1765479920.2067719
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The reproduction now works; next I should review the patch diff to ensure it\u2019s clean, limited to source code, and doesn\u2019t introduce obvious style/logic issues. I\u2019ll show the git diff for the modified file.\n\n```bash\ngit diff -- sklearn/utils/_set_output.py\n```",
+      "timestamp": 1765479938.8535933,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgGWpMwrHz9CtEIBlWilZQgQe1oE",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The reproduction now works; next I should review the patch diff to ensure it\u2019s clean, limited to source code, and doesn\u2019t introduce obvious style/logic issues. I\u2019ll show the git diff for the modified file.\n\n```bash\ngit diff -- sklearn/utils/_set_output.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479920,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 7453,
+            "completion_tokens": 816,
+            "total_tokens": 8269,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 745,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 4736
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.01601355
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndiff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py\nindex 335773c6a..e22d1ca58 100644\n--- a/sklearn/utils/_set_output.py\n+++ b/sklearn/utils/_set_output.py\n@@ -16,12 +16,18 @@ def _wrap_in_pandas_container(\n     \"\"\"Create a Pandas DataFrame.\n \n     If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed\n-    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with\n-    `columns` and `index`.\n+    inplace when compatible. If `data_to_wrap` is a ndarray, then a new DataFrame\n+    is created with `columns` and, when compatible, `index`.\n+\n+    Unlike most scikit-learn transformers, some transformers can change the number\n+    of rows (e.g. aggregations). In such cases, setting the output index to the\n+    original input index is not possible. When the provided `index` length does\n+    not match the number of output rows, the output index is left unchanged (for\n+    DataFrame/Series) or omitted (for array-like outputs).\n \n     Parameters\n     ----------\n-    data_to_wrap : {ndarray, dataframe}\n+    data_to_wrap : {ndarray, dataframe, series}\n         Data to be wrapped as pandas dataframe.\n \n     columns : callable, ndarray, or None\n@@ -34,7 +40,8 @@ def _wrap_in_pandas_container(\n         `range(n_features)`.\n \n     index : array-like, default=None\n-        Index for data.\n+        Index for data. Only applied when its length matches the number of output\n+        rows.\n \n     Returns\n     -------\n@@ -52,13 +59,36 @@ def _wrap_in_pandas_container(\n \n     pd = check_pandas_support(\"Setting output container to 'pandas'\")\n \n+    def _index_is_compatible(index, n_rows):\n+        if index is None:\n+            return False\n+        try:\n+            return len(index) == n_rows\n+        except Exception:\n+            return False\n+\n+    # Normalize Series to DataFrame to guarantee 2D output for downstream.\n+    if isinstance(data_to_wrap, pd.Series):\n+        data_to_wrap = data_to_wrap.to_frame()\n+\n     if isinstance(data_to_wrap, pd.DataFrame):\n         if columns is not None:\n             data_to_wrap.columns = columns\n-        if index is not None:\n+        # Only override the index when the output is row-preserving.\n+        if _index_is_compatible(index, data_to_wrap.shape[0]):\n             data_to_wrap.index = index\n         return data_to_wrap\n \n+    # For array-like outputs, only pass index when compatible to avoid\n+    # unexpected reindexing / errors for non row-preserving transforms.\n+    if index is not None:\n+        try:\n+            n_rows = data_to_wrap.shape[0]\n+        except Exception:\n+            n_rows = None\n+        if n_rows is None or not _index_is_compatible(index, n_rows):\n+            index = None\n+\n     return pd.DataFrame(data_to_wrap, index=index, columns=columns)\n \n \n</output>",
+      "timestamp": 1765479939.0884776
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I should sanity-check a couple of related edge cases: (1) row-preserving Series output should still get the original input index when pandas output is enabled, and (2) non-row-preserving numpy outputs should no longer error and should get a default RangeIndex. I\u2019ll run a small script exercising these paths.\n\n```bash\npython - <<'PY'\nimport numpy as np\nimport pandas as pd\nfrom sklearn.base import BaseEstimator, TransformerMixin\nfrom sklearn.pipeline import make_union\nfrom sklearn import set_config\n\nX = pd.DataFrame({\"a\": [1, 2, 3]}, index=pd.Index([\"i1\", \"i2\", \"i3\"], name=\"idx\"))\n\nclass SeriesSameLen(BaseEstimator, TransformerMixin):\n    def fit(self, X, y=None): return self\n    def transform(self, X): return X[\"a\"] * 2  # Series length preserved\n\nclass ArrayDifferentLen(BaseEstimator, TransformerMixin):\n    def fit(self, X, y=None): return self\n    def transform(self, X): return np.array([10, 20])  # length changed\n\nset_config(transform_output=\"pandas\")\n\nout1 = make_union(SeriesSameLen()).fit_transform(X)\nprint(\"SeriesSameLen:\", type(out1), out1.shape, out1.index.tolist(), out1.columns.tolist())\n\nout2 = make_union(ArrayDifferentLen()).fit_transform(X)\nprint(\"ArrayDifferentLen:\", type(out2), out2.shape, out2.index.tolist(), out2.columns.tolist())\nPY\n```",
+      "timestamp": 1765479956.427186,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgGpu9e3zS478Qqd6xROWVSnX4Xd",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I should sanity-check a couple of related edge cases: (1) row-preserving Series output should still get the original input index when pandas output is enabled, and (2) non-row-preserving numpy outputs should no longer error and should get a default RangeIndex. I\u2019ll run a small script exercising these paths.\n\n```bash\npython - <<'PY'\nimport numpy as np\nimport pandas as pd\nfrom sklearn.base import BaseEstimator, TransformerMixin\nfrom sklearn.pipeline import make_union\nfrom sklearn import set_config\n\nX = pd.DataFrame({\"a\": [1, 2, 3]}, index=pd.Index([\"i1\", \"i2\", \"i3\"], name=\"idx\"))\n\nclass SeriesSameLen(BaseEstimator, TransformerMixin):\n    def fit(self, X, y=None): return self\n    def transform(self, X): return X[\"a\"] * 2  # Series length preserved\n\nclass ArrayDifferentLen(BaseEstimator, TransformerMixin):\n    def fit(self, X, y=None): return self\n    def transform(self, X): return np.array([10, 20])  # length changed\n\nset_config(transform_output=\"pandas\")\n\nout1 = make_union(SeriesSameLen()).fit_transform(X)\nprint(\"SeriesSameLen:\", type(out1), out1.shape, out1.index.tolist(), out1.columns.tolist())\n\nout2 = make_union(ArrayDifferentLen()).fit_transform(X)\nprint(\"ArrayDifferentLen:\", type(out2), out2.shape, out2.index.tolist(), out2.columns.tolist())\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479939,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8251,
+            "completion_tokens": 1208,
+            "total_tokens": 9459,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 879,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.026745249999999998
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nSeriesSameLen: <class 'pandas.core.frame.DataFrame'> (3, 1) ['i1', 'i2', 'i3'] ['a']\nArrayDifferentLen: <class 'pandas.core.frame.DataFrame'> (2, 1) [0, 1] [0]\n</output>",
+      "timestamp": 1765479957.6131485
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The fix behaves as intended in the reproduction and edge cases. Next step is to ensure code formatting/lint isn\u2019t obviously broken and then stage the change for submission. Since I\u2019m not allowed to modify tests, I\u2019ll just run a minimal import check and then prepare the final diff. I\u2019ll run `python -m compileall` for the modified module to ensure syntax correctness.\n\n```bash\npython -m compileall -q sklearn/utils/_set_output.py\n```",
+      "timestamp": 1765479960.3938518,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgH7smgbO0vh4a9X8KFBZP2GQ6Db",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The fix behaves as intended in the reproduction and edge cases. Next step is to ensure code formatting/lint isn\u2019t obviously broken and then stage the change for submission. Since I\u2019m not allowed to modify tests, I\u2019ll just run a minimal import check and then prepare the final diff. I\u2019ll run `python -m compileall` for the modified module to ensure syntax correctness.\n\n```bash\npython -m compileall -q sklearn/utils/_set_output.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479957,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8660,
+            "completion_tokens": 101,
+            "total_tokens": 8761,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 6784
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.005884199999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765479960.7295885
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Ready to submit: only one source file changed. I\u2019ll stage all changes and show the cached diff as required by the submission instructions.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```",
+      "timestamp": 1765479962.4170573,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgHAFIKhwvqR5Nybf932aUNi2tRd",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Ready to submit: only one source file changed. I\u2019ll stage all changes and show the cached diff as required by the submission instructions.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479960,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8783,
+            "completion_tokens": 57,
+            "total_tokens": 8840,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.01616825
+      }
+    },
+    {
+      "role": "user",
+      "content": "diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py\nindex 335773c6a..e22d1ca58 100644\n--- a/sklearn/utils/_set_output.py\n+++ b/sklearn/utils/_set_output.py\n@@ -16,12 +16,18 @@ def _wrap_in_pandas_container(\n     \"\"\"Create a Pandas DataFrame.\n \n     If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed\n-    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with\n-    `columns` and `index`.\n+    inplace when compatible. If `data_to_wrap` is a ndarray, then a new DataFrame\n+    is created with `columns` and, when compatible, `index`.\n+\n+    Unlike most scikit-learn transformers, some transformers can change the number\n+    of rows (e.g. aggregations). In such cases, setting the output index to the\n+    original input index is not possible. When the provided `index` length does\n+    not match the number of output rows, the output index is left unchanged (for\n+    DataFrame/Series) or omitted (for array-like outputs).\n \n     Parameters\n     ----------\n-    data_to_wrap : {ndarray, dataframe}\n+    data_to_wrap : {ndarray, dataframe, series}\n         Data to be wrapped as pandas dataframe.\n \n     columns : callable, ndarray, or None\n@@ -34,7 +40,8 @@ def _wrap_in_pandas_container(\n         `range(n_features)`.\n \n     index : array-like, default=None\n-        Index for data.\n+        Index for data. Only applied when its length matches the number of output\n+        rows.\n \n     Returns\n     -------\n@@ -52,13 +59,36 @@ def _wrap_in_pandas_container(\n \n     pd = check_pandas_support(\"Setting output container to 'pandas'\")\n \n+    def _index_is_compatible(index, n_rows):\n+        if index is None:\n+            return False\n+        try:\n+            return len(index) == n_rows\n+        except Exception:\n+            return False\n+\n+    # Normalize Series to DataFrame to guarantee 2D output for downstream.\n+    if isinstance(data_to_wrap, pd.Series):\n+        data_to_wrap = data_to_wrap.to_frame()\n+\n     if isinstance(data_to_wrap, pd.DataFrame):\n         if columns is not None:\n             data_to_wrap.columns = columns\n-        if index is not None:\n+        # Only override the index when the output is row-preserving.\n+        if _index_is_compatible(index, data_to_wrap.shape[0]):\n             data_to_wrap.index = index\n         return data_to_wrap\n \n+    # For array-like outputs, only pass index when compatible to avoid\n+    # unexpected reindexing / errors for non row-preserving transforms.\n+    if index is not None:\n+        try:\n+            n_rows = data_to_wrap.shape[0]\n+        except Exception:\n+            n_rows = None\n+        if n_rows is None or not _index_is_compatible(index, n_rows):\n+            index = None\n+\n     return pd.DataFrame(data_to_wrap, index=index, columns=columns)\n \n \n",
+      "timestamp": 1765479977.3505423
+    }
+  ],
+  "trajectory_format": "mini-swe-agent-1",
+  "instance_id": "scikit-learn__scikit-learn-25747"
+}

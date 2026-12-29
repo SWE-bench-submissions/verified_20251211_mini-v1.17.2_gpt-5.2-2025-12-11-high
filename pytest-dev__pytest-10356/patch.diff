@@ -1,0 +1,63 @@
+diff --git a/src/_pytest/mark/structures.py b/src/_pytest/mark/structures.py
+index 800a25c92..80c438e33 100644
+--- a/src/_pytest/mark/structures.py
++++ b/src/_pytest/mark/structures.py
+@@ -356,8 +356,56 @@ class MarkDecorator:
+ 
+ 
+ def get_unpacked_marks(obj: object) -> Iterable[Mark]:
+-    """Obtain the unpacked marks that are stored on an object."""
+-    mark_list = getattr(obj, "pytestmark", [])
++    """Obtain the unpacked marks that are stored on an object.
++
++    For classes, marks are stored in a ``pytestmark`` attribute.
++
++    In case of multiple inheritance, normal attribute lookup for ``pytestmark`` would
++    only return the marks from the first base class. To make marker behavior
++    consistent and intuitive, we merge marks from all classes in the MRO *only*
++    when the class itself does not define ``pytestmark``.
++    """
++    if inspect.isclass(obj):
++        # If a metaclass provides pytestmark (for example as a property), defer to
++        # normal attribute access to avoid bypassing custom logic.
++        has_metaclass_pytestmark = any(
++            "pytestmark" in getattr(meta, "__dict__", {})
++            and isinstance(getattr(meta, "__dict__", {})["pytestmark"], property)
++            for meta in type(obj).__mro__
++        )
++        if has_metaclass_pytestmark:
++            mark_list = getattr(obj, "pytestmark", [])
++        else:
++            class_dict = getattr(obj, "__dict__", {})
++            # If the class defines its own pytestmark, keep the historical behavior of
++            # returning it as-is (it might already include inherited marks if it has
++            # been decorated).
++            if "pytestmark" not in class_dict:
++                marks = []
++                seen_mark_ids = set()
++                # Traverse bases in MRO order (closest first) so marker ordering/precedence
++                # matches normal MRO expectations.
++                for cls in obj.__mro__[1:]:
++                    cls_dict = getattr(cls, "__dict__", {})
++                    if "pytestmark" not in cls_dict:
++                        continue
++                    mark_list = cls_dict["pytestmark"]
++                    if not isinstance(mark_list, list):
++                        mark_list = [mark_list]
++                    for mark in normalize_mark_list(mark_list):
++                        # A subclass decorated with marks snapshots inherited Mark objects into
++                        # its own pytestmark list, so the same Mark instance can appear multiple
++                        # times along the MRO. Deduplicate by identity to avoid duplicates.
++                        mark_id = id(mark)
++                        if mark_id in seen_mark_ids:
++                            continue
++                        seen_mark_ids.add(mark_id)
++                        marks.append(mark)
++                return marks
++            mark_list = class_dict["pytestmark"]
++    else:
++        mark_list = getattr(obj, "pytestmark", [])
++
+     if not isinstance(mark_list, list):
+         mark_list = [mark_list]
+     return normalize_mark_list(mark_list)

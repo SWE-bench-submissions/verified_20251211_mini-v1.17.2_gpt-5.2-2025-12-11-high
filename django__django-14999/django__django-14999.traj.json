@@ -1,0 +1,1213 @@
+{
+  "info": {
+    "exit_status": "Submitted",
+    "submission": "diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py\nindex 982816be3a..5e6902971f 100644\n--- a/django/db/migrations/operations/models.py\n+++ b/django/db/migrations/operations/models.py\n@@ -320,31 +320,47 @@ class RenameModel(ModelOperation):\n         new_model = to_state.apps.get_model(app_label, self.new_name)\n         if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n             old_model = from_state.apps.get_model(app_label, self.old_name)\n+            old_db_table = old_model._meta.db_table\n+            new_db_table = new_model._meta.db_table\n+            same_db_table = (\n+                old_db_table == new_db_table or\n+                (\n+                    schema_editor.connection.features.ignores_table_name_case and\n+                    old_db_table.lower() == new_db_table.lower()\n+                )\n+            )\n             # Move the main table\n             schema_editor.alter_db_table(\n                 new_model,\n-                old_model._meta.db_table,\n-                new_model._meta.db_table,\n+                old_db_table,\n+                new_db_table,\n             )\n-            # Alter the fields pointing to us\n-            for related_object in old_model._meta.related_objects:\n-                if related_object.related_model == old_model:\n-                    model = new_model\n-                    related_key = (app_label, self.new_name_lower)\n-                else:\n-                    model = related_object.related_model\n-                    related_key = (\n-                        related_object.related_model._meta.app_label,\n-                        related_object.related_model._meta.model_name,\n+            # Only update constraints on referencing columns when the rename\n+            # results in an actual table rename. If the underlying table name\n+            # doesn't change (e.g. model has an explicit db_table), updating\n+            # the related fields is unnecessary and may trigger backend-specific\n+            # side effects (e.g. FK drop/recreate on PostgreSQL, table rebuilds\n+            # on SQLite).\n+            if not same_db_table:\n+                # Alter the fields pointing to us\n+                for related_object in old_model._meta.related_objects:\n+                    if related_object.related_model == old_model:\n+                        model = new_model\n+                        related_key = (app_label, self.new_name_lower)\n+                    else:\n+                        model = related_object.related_model\n+                        related_key = (\n+                            related_object.related_model._meta.app_label,\n+                            related_object.related_model._meta.model_name,\n+                        )\n+                    to_field = to_state.apps.get_model(\n+                        *related_key\n+                    )._meta.get_field(related_object.field.name)\n+                    schema_editor.alter_field(\n+                        model,\n+                        related_object.field,\n+                        to_field,\n                     )\n-                to_field = to_state.apps.get_model(\n-                    *related_key\n-                )._meta.get_field(related_object.field.name)\n-                schema_editor.alter_field(\n-                    model,\n-                    related_object.field,\n-                    to_field,\n-                )\n             # Rename M2M fields whose name is based on this model's name.\n             fields = zip(old_model._meta.local_many_to_many, new_model._meta.local_many_to_many)\n             for (old_field, new_field) in fields:\n",
+    "model_stats": {
+      "instance_cost": 0.8834377999999998,
+      "api_calls": 22
+    },
+    "mini_version": "1.17.2",
+    "config": {
+      "agent": {
+        "system_template": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.\n",
+        "instance_template": "<pr_description>\nConsider the following PR description:\n{{task}}\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>\n",
+        "timeout_template": "The last command <command>{{action['action']}}</command> timed out and has been killed.\nThe output of the command was:\n <output>\n{{output}}\n</output>\nPlease try another command and make sure to avoid those requiring interactive input.",
+        "format_error_template": "Please always provide EXACTLY ONE action in triple backticks, found {{actions|length}} actions.\n\nPlease format your action in triple backticks as shown in <response_example>.\n\n<response_example>\nHere are some thoughts about why you want to perform the action.\n\n```bash\n<action>\n```\n</response_example>\n\nIf you have completed your assignment, please consult the first message about how to\nsubmit your solution (you will not be able to continue working on this task after that).\n",
+        "action_observation_template": "<returncode>{{output.returncode}}</returncode>\n{% if output.output | length < 10000 -%}\n<output>\n{{ output.output -}}\n</output>\n{%- else -%}\n<warning>\nThe output of your last command was too long.\nPlease try a different command that produces less output.\nIf you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.\nIf you're using grep or find and it produced too much output, you can use a more selective search pattern.\nIf you really need to see something from the full command's output, you can redirect output to a file and then search in that file.\n</warning>\n{%- set elided_chars = output.output | length - 10000 -%}\n<output_head>\n{{ output.output[:5000] }}\n</output_head>\n<elided_chars>\n{{ elided_chars }} characters elided\n</elided_chars>\n<output_tail>\n{{ output.output[-5000:] }}\n</output_tail>\n{%- endif -%}\n",
+        "action_regex": "```bash\\s*\\n(.*?)\\n```",
+        "step_limit": 250,
+        "cost_limit": 3.0
+      },
+      "model": {
+        "model_name": "@openai/gpt-5.2-2025-12-11",
+        "model_kwargs": {
+          "reasoning_effort": "high"
+        },
+        "litellm_model_registry": "/home/klieret/litellm_model_registry.json",
+        "litellm_model_name_override": "",
+        "set_cache_control": null,
+        "cost_tracking": "default"
+      },
+      "environment": {
+        "image": "docker.io/swebench/sweb.eval.x86_64.django_1776_django-14999:latest",
+        "cwd": "/testbed",
+        "env": {
+          "PAGER": "cat",
+          "MANPAGER": "cat",
+          "LESS": "-R",
+          "PIP_PROGRESS_BAR": "off",
+          "TQDM_DISABLE": "1"
+        },
+        "forward_env": [],
+        "timeout": 60,
+        "executable": "docker",
+        "run_args": [
+          "--rm"
+        ],
+        "container_timeout": "2h",
+        "pull_timeout": 120
+      },
+      "agent_type": "minisweagent.run.extra.swebench.ProgressTrackingAgent",
+      "model_type": "minisweagent.models.portkey_model.PortkeyModel",
+      "environment_type": "minisweagent.environments.docker.DockerEnvironment"
+    }
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.",
+      "timestamp": 1765479658.9794583
+    },
+    {
+      "role": "user",
+      "content": "<pr_description>\nConsider the following PR description:\nRenameModel with db_table should be a noop.\nDescription\n\t\nA RenameModel operation that already has db_table defined must be a noop.\nIn Postgres, it drops and recreates foreign key constraints. In sqlite it recreates the table (as expected for a table renaming).\n\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>",
+      "timestamp": 1765479658.9805894
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to inspect the repository structure to locate where migration operations like RenameModel are implemented so I can adjust behavior when db_table is set. First, I\u2019ll list the project files.\n\n```bash\nls -la\n```",
+      "timestamp": 1765479660.6240268,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgCJJcdvBlPritdS4MOWG0xvIY7M",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to inspect the repository structure to locate where migration operations like RenameModel are implemented so I can adjust behavior when db_table is set. First, I\u2019ll list the project files.\n\n```bash\nls -la\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479659,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 1251,
+            "completion_tokens": 95,
+            "total_tokens": 1346,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 37,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0027072499999999996
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ntotal 180\ndrwxrwxrwx   1 root root  4096 Oct 24  2024 .\ndrwxr-xr-x   1 root root  4096 Dec 11 19:00 ..\n-rw-r--r--   1 root root   807 Oct 24  2024 .editorconfig\n-rw-r--r--   1 root root   120 Oct 24  2024 .eslintignore\n-rw-r--r--   1 root root  1407 Oct 24  2024 .eslintrc\ndrwxrwxrwx   8 root root  4096 Oct 24  2024 .git\n-rw-r--r--   1 root root   297 Oct 24  2024 .gitattributes\ndrwxrwxrwx   3 root root  4096 Oct 24  2024 .github\n-rw-r--r--   1 root root   353 Oct 24  2024 .gitignore\n-rw-r--r--   1 root root   281 Oct 24  2024 .pre-commit-config.yaml\ndrwxrwxrwx   2 root root  4096 Oct 24  2024 .tx\n-rw-r--r--   1 root root 39730 Oct 24  2024 AUTHORS\n-rw-r--r--   1 root root  1115 Oct 24  2024 CONTRIBUTING.rst\ndrwxr-xr-x   2 root root  4096 Oct 24  2024 Django.egg-info\n-rw-r--r--   1 root root   369 Oct 24  2024 Gruntfile.js\n-rw-r--r--   1 root root   236 Oct 24  2024 INSTALL\n-rw-r--r--   1 root root  1552 Oct 24  2024 LICENSE\n-rw-r--r--   1 root root 14377 Oct 24  2024 LICENSE.python\n-rw-r--r--   1 root root   276 Oct 24  2024 MANIFEST.in\n-rw-r--r--   1 root root  2122 Oct 24  2024 README.rst\ndrwxrwxrwx  18 root root  4096 Oct 24  2024 django\ndrwxrwxrwx  13 root root  4096 Oct 24  2024 docs\ndrwxrwxrwx   2 root root  4096 Oct 24  2024 extras\ndrwxrwxrwx   4 root root  4096 Oct 24  2024 js_tests\n-rw-r--r--   1 root root   334 Oct 24  2024 package.json\n-rw-r--r--   1 root root   109 Oct 24  2024 pyproject.toml\ndrwxrwxrwx   2 root root  4096 Oct 24  2024 scripts\n-rw-r--r--   1 root root  2167 Oct 24  2024 setup.cfg\n-rw-r--r--   1 root root  1611 Oct 24  2024 setup.py\ndrwxrwxrwx 213 root root 12288 Oct 24  2024 tests\n-rw-r--r--   1 root root  1555 Oct 24  2024 tox.ini\n</output>",
+      "timestamp": 1765479661.3557498
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The issue likely lives in Django\u2019s migration operation `RenameModel`. I need to locate its implementation and related schema editor behavior, so I\u2019ll search the codebase for the `RenameModel` class definition.\n\n```bash\ncd /testbed && rg -n \"class RenameModel\\b\" -S django\n```",
+      "timestamp": 1765479673.0427556,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgCLLOKMe76ZPgtP2E7yQVFAq6UI",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The issue likely lives in Django\u2019s migration operation `RenameModel`. I need to locate its implementation and related schema editor behavior, so I\u2019ll search the codebase for the `RenameModel` class definition.\n\n```bash\ncd /testbed && rg -n \"class RenameModel\\b\" -S django\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479661,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 2100,
+            "completion_tokens": 816,
+            "total_tokens": 2916,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 740,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.014034999999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>127</returncode>\n<output>\nbash: line 1: rg: command not found\n</output>",
+      "timestamp": 1765479673.433474
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: ripgrep isn\u2019t available, so I\u2019ll use recursive grep to find where `RenameModel` is defined in the Django source tree.\n\n```bash\ncd /testbed && grep -Rns \"class RenameModel\" django | head -n 50\n```",
+      "timestamp": 1765479674.465582,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgCX8EuK2d9BCGDUgPohvbVucXC5",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: ripgrep isn\u2019t available, so I\u2019ll use recursive grep to find where `RenameModel` is defined in the Django source tree.\n\n```bash\ncd /testbed && grep -Rns \"class RenameModel\" django | head -n 50\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479673,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 2204,
+            "completion_tokens": 76,
+            "total_tokens": 2280,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 10,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.003997
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndjango/db/migrations/operations/models.py:289:class RenameModel(ModelOperation):\n</output>",
+      "timestamp": 1765479690.3252301
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to inspect the `RenameModel` implementation to see how it currently interacts with `db_table`, and where it triggers schema changes (which cause FK drops/recreates). I\u2019ll view the relevant portion of the file around that class.\n\n```bash\ncd /testbed && nl -ba django/db/migrations/operations/models.py | sed -n '240,380p'\n```",
+      "timestamp": 1765479692.162998,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgCo74BUENueBrNyXk8a779rehsX",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to inspect the `RenameModel` implementation to see how it currently interacts with `db_table`, and where it triggers schema changes (which cause FK drops/recreates). I\u2019ll view the relevant portion of the file around that class.\n\n```bash\ncd /testbed && nl -ba django/db/migrations/operations/models.py | sed -n '240,380p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479690,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 2303,
+            "completion_tokens": 85,
+            "total_tokens": 2388,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00522025
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   240\t                            for n, v in self.fields\n   241\t                        ],\n   242\t                        options=options,\n   243\t                        bases=self.bases,\n   244\t                        managers=self.managers,\n   245\t                    ),\n   246\t                ]\n   247\t        return super().reduce(operation, app_label)\n   248\t\n   249\t\n   250\tclass DeleteModel(ModelOperation):\n   251\t    \"\"\"Drop a model's table.\"\"\"\n   252\t\n   253\t    def deconstruct(self):\n   254\t        kwargs = {\n   255\t            'name': self.name,\n   256\t        }\n   257\t        return (\n   258\t            self.__class__.__qualname__,\n   259\t            [],\n   260\t            kwargs\n   261\t        )\n   262\t\n   263\t    def state_forwards(self, app_label, state):\n   264\t        state.remove_model(app_label, self.name_lower)\n   265\t\n   266\t    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n   267\t        model = from_state.apps.get_model(app_label, self.name)\n   268\t        if self.allow_migrate_model(schema_editor.connection.alias, model):\n   269\t            schema_editor.delete_model(model)\n   270\t\n   271\t    def database_backwards(self, app_label, schema_editor, from_state, to_state):\n   272\t        model = to_state.apps.get_model(app_label, self.name)\n   273\t        if self.allow_migrate_model(schema_editor.connection.alias, model):\n   274\t            schema_editor.create_model(model)\n   275\t\n   276\t    def references_model(self, name, app_label):\n   277\t        # The deleted model could be referencing the specified model through\n   278\t        # related fields.\n   279\t        return True\n   280\t\n   281\t    def describe(self):\n   282\t        return \"Delete model %s\" % self.name\n   283\t\n   284\t    @property\n   285\t    def migration_name_fragment(self):\n   286\t        return 'delete_%s' % self.name_lower\n   287\t\n   288\t\n   289\tclass RenameModel(ModelOperation):\n   290\t    \"\"\"Rename a model.\"\"\"\n   291\t\n   292\t    def __init__(self, old_name, new_name):\n   293\t        self.old_name = old_name\n   294\t        self.new_name = new_name\n   295\t        super().__init__(old_name)\n   296\t\n   297\t    @cached_property\n   298\t    def old_name_lower(self):\n   299\t        return self.old_name.lower()\n   300\t\n   301\t    @cached_property\n   302\t    def new_name_lower(self):\n   303\t        return self.new_name.lower()\n   304\t\n   305\t    def deconstruct(self):\n   306\t        kwargs = {\n   307\t            'old_name': self.old_name,\n   308\t            'new_name': self.new_name,\n   309\t        }\n   310\t        return (\n   311\t            self.__class__.__qualname__,\n   312\t            [],\n   313\t            kwargs\n   314\t        )\n   315\t\n   316\t    def state_forwards(self, app_label, state):\n   317\t        state.rename_model(app_label, self.old_name, self.new_name)\n   318\t\n   319\t    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n   320\t        new_model = to_state.apps.get_model(app_label, self.new_name)\n   321\t        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n   322\t            old_model = from_state.apps.get_model(app_label, self.old_name)\n   323\t            # Move the main table\n   324\t            schema_editor.alter_db_table(\n   325\t                new_model,\n   326\t                old_model._meta.db_table,\n   327\t                new_model._meta.db_table,\n   328\t            )\n   329\t            # Alter the fields pointing to us\n   330\t            for related_object in old_model._meta.related_objects:\n   331\t                if related_object.related_model == old_model:\n   332\t                    model = new_model\n   333\t                    related_key = (app_label, self.new_name_lower)\n   334\t                else:\n   335\t                    model = related_object.related_model\n   336\t                    related_key = (\n   337\t                        related_object.related_model._meta.app_label,\n   338\t                        related_object.related_model._meta.model_name,\n   339\t                    )\n   340\t                to_field = to_state.apps.get_model(\n   341\t                    *related_key\n   342\t                )._meta.get_field(related_object.field.name)\n   343\t                schema_editor.alter_field(\n   344\t                    model,\n   345\t                    related_object.field,\n   346\t                    to_field,\n   347\t                )\n   348\t            # Rename M2M fields whose name is based on this model's name.\n   349\t            fields = zip(old_model._meta.local_many_to_many, new_model._meta.local_many_to_many)\n   350\t            for (old_field, new_field) in fields:\n   351\t                # Skip self-referential fields as these are renamed above.\n   352\t                if new_field.model == new_field.related_model or not new_field.remote_field.through._meta.auto_created:\n   353\t                    continue\n   354\t                # Rename the M2M table that's based on this model's name.\n   355\t                old_m2m_model = old_field.remote_field.through\n   356\t                new_m2m_model = new_field.remote_field.through\n   357\t                schema_editor.alter_db_table(\n   358\t                    new_m2m_model,\n   359\t                    old_m2m_model._meta.db_table,\n   360\t                    new_m2m_model._meta.db_table,\n   361\t                )\n   362\t                # Rename the column in the M2M table that's based on this\n   363\t                # model's name.\n   364\t                schema_editor.alter_field(\n   365\t                    new_m2m_model,\n   366\t                    old_m2m_model._meta.get_field(old_model._meta.model_name),\n   367\t                    new_m2m_model._meta.get_field(new_model._meta.model_name),\n   368\t                )\n   369\t\n   370\t    def database_backwards(self, app_label, schema_editor, from_state, to_state):\n   371\t        self.new_name_lower, self.old_name_lower = self.old_name_lower, self.new_name_lower\n   372\t        self.new_name, self.old_name = self.old_name, self.new_name\n   373\t\n   374\t        self.database_forwards(app_label, schema_editor, from_state, to_state)\n   375\t\n   376\t        self.new_name_lower, self.old_name_lower = self.old_name_lower, self.new_name_lower\n   377\t        self.new_name, self.old_name = self.old_name, self.new_name\n   378\t\n   379\t    def references_model(self, name, app_label):\n   380\t        return (\n</output>",
+      "timestamp": 1765479692.6411462
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The key behavior is in `database_forwards()`: it always calls `alter_db_table()` and then `alter_field()` on related objects, which can drop/recreate FKs even when no actual table rename is needed. I need to see the rest of the class to understand reduce()/references etc. I\u2019ll view the remaining lines for `RenameModel`.\n\n```bash\ncd /testbed && nl -ba django/db/migrations/operations/models.py | sed -n '380,520p'\n```",
+      "timestamp": 1765479695.4959555,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgCqrtDpIzjIQB3OfQA6JUhmxSXq",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The key behavior is in `database_forwards()`: it always calls `alter_db_table()` and then `alter_field()` on related objects, which can drop/recreate FKs even when no actual table rename is needed. I need to see the rest of the class to understand reduce()/references etc. I\u2019ll view the remaining lines for `RenameModel`.\n\n```bash\ncd /testbed && nl -ba django/db/migrations/operations/models.py | sed -n '380,520p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479692,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 3925,
+            "completion_tokens": 117,
+            "total_tokens": 4042,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00689675
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   380\t        return (\n   381\t            name.lower() == self.old_name_lower or\n   382\t            name.lower() == self.new_name_lower\n   383\t        )\n   384\t\n   385\t    def describe(self):\n   386\t        return \"Rename model %s to %s\" % (self.old_name, self.new_name)\n   387\t\n   388\t    @property\n   389\t    def migration_name_fragment(self):\n   390\t        return 'rename_%s_%s' % (self.old_name_lower, self.new_name_lower)\n   391\t\n   392\t    def reduce(self, operation, app_label):\n   393\t        if (isinstance(operation, RenameModel) and\n   394\t                self.new_name_lower == operation.old_name_lower):\n   395\t            return [\n   396\t                RenameModel(\n   397\t                    self.old_name,\n   398\t                    operation.new_name,\n   399\t                ),\n   400\t            ]\n   401\t        # Skip `ModelOperation.reduce` as we want to run `references_model`\n   402\t        # against self.new_name.\n   403\t        return (\n   404\t            super(ModelOperation, self).reduce(operation, app_label) or\n   405\t            not operation.references_model(self.new_name, app_label)\n   406\t        )\n   407\t\n   408\t\n   409\tclass ModelOptionOperation(ModelOperation):\n   410\t    def reduce(self, operation, app_label):\n   411\t        if isinstance(operation, (self.__class__, DeleteModel)) and self.name_lower == operation.name_lower:\n   412\t            return [operation]\n   413\t        return super().reduce(operation, app_label)\n   414\t\n   415\t\n   416\tclass AlterModelTable(ModelOptionOperation):\n   417\t    \"\"\"Rename a model's table.\"\"\"\n   418\t\n   419\t    def __init__(self, name, table):\n   420\t        self.table = table\n   421\t        super().__init__(name)\n   422\t\n   423\t    def deconstruct(self):\n   424\t        kwargs = {\n   425\t            'name': self.name,\n   426\t            'table': self.table,\n   427\t        }\n   428\t        return (\n   429\t            self.__class__.__qualname__,\n   430\t            [],\n   431\t            kwargs\n   432\t        )\n   433\t\n   434\t    def state_forwards(self, app_label, state):\n   435\t        state.alter_model_options(app_label, self.name_lower, {'db_table': self.table})\n   436\t\n   437\t    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n   438\t        new_model = to_state.apps.get_model(app_label, self.name)\n   439\t        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n   440\t            old_model = from_state.apps.get_model(app_label, self.name)\n   441\t            schema_editor.alter_db_table(\n   442\t                new_model,\n   443\t                old_model._meta.db_table,\n   444\t                new_model._meta.db_table,\n   445\t            )\n   446\t            # Rename M2M fields whose name is based on this model's db_table\n   447\t            for (old_field, new_field) in zip(old_model._meta.local_many_to_many, new_model._meta.local_many_to_many):\n   448\t                if new_field.remote_field.through._meta.auto_created:\n   449\t                    schema_editor.alter_db_table(\n   450\t                        new_field.remote_field.through,\n   451\t                        old_field.remote_field.through._meta.db_table,\n   452\t                        new_field.remote_field.through._meta.db_table,\n   453\t                    )\n   454\t\n   455\t    def database_backwards(self, app_label, schema_editor, from_state, to_state):\n   456\t        return self.database_forwards(app_label, schema_editor, from_state, to_state)\n   457\t\n   458\t    def describe(self):\n   459\t        return \"Rename table for %s to %s\" % (\n   460\t            self.name,\n   461\t            self.table if self.table is not None else \"(default)\"\n   462\t        )\n   463\t\n   464\t    @property\n   465\t    def migration_name_fragment(self):\n   466\t        return 'alter_%s_table' % self.name_lower\n   467\t\n   468\t\n   469\tclass AlterTogetherOptionOperation(ModelOptionOperation):\n   470\t    option_name = None\n   471\t\n   472\t    def __init__(self, name, option_value):\n   473\t        if option_value:\n   474\t            option_value = set(normalize_together(option_value))\n   475\t        setattr(self, self.option_name, option_value)\n   476\t        super().__init__(name)\n   477\t\n   478\t    @cached_property\n   479\t    def option_value(self):\n   480\t        return getattr(self, self.option_name)\n   481\t\n   482\t    def deconstruct(self):\n   483\t        kwargs = {\n   484\t            'name': self.name,\n   485\t            self.option_name: self.option_value,\n   486\t        }\n   487\t        return (\n   488\t            self.__class__.__qualname__,\n   489\t            [],\n   490\t            kwargs\n   491\t        )\n   492\t\n   493\t    def state_forwards(self, app_label, state):\n   494\t        state.alter_model_options(\n   495\t            app_label,\n   496\t            self.name_lower,\n   497\t            {self.option_name: self.option_value},\n   498\t        )\n   499\t\n   500\t    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n   501\t        new_model = to_state.apps.get_model(app_label, self.name)\n   502\t        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n   503\t            old_model = from_state.apps.get_model(app_label, self.name)\n   504\t            alter_together = getattr(schema_editor, 'alter_%s' % self.option_name)\n   505\t            alter_together(\n   506\t                new_model,\n   507\t                getattr(old_model._meta, self.option_name, set()),\n   508\t                getattr(new_model._meta, self.option_name, set()),\n   509\t            )\n   510\t\n   511\t    def database_backwards(self, app_label, schema_editor, from_state, to_state):\n   512\t        return self.database_forwards(app_label, schema_editor, from_state, to_state)\n   513\t\n   514\t    def references_field(self, model_name, name, app_label):\n   515\t        return (\n   516\t            self.references_model(model_name, app_label) and\n   517\t            (\n   518\t                not self.option_value or\n   519\t                any((name in fields) for fields in self.option_value)\n   520\t            )\n</output>",
+      "timestamp": 1765479695.8723438
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: To decide what should be a no-op for RenameModel when db_table is explicit, I need to understand how `state.rename_model()` updates model options and any auto-created M2M through models/fields. I\u2019ll inspect the `rename_model` implementation in the migrations state code.\n\n```bash\ncd /testbed && python -c \"import inspect, django; from django.db.migrations.state import ProjectState; import django.db.migrations.state as s; import textwrap; import re; src=inspect.getsource(s.ProjectState.rename_model); print(src)\"\n```",
+      "timestamp": 1765479721.9251747,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgCufOeJyDgJkFJIEQqbNRTMyfh4",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: To decide what should be a no-op for RenameModel when db_table is explicit, I need to understand how `state.rename_model()` updates model options and any auto-created M2M through models/fields. I\u2019ll inspect the `rename_model` implementation in the migrations state code.\n\n```bash\ncd /testbed && python -c \"import inspect, django; from django.db.migrations.state import ProjectState; import django.db.migrations.state as s; import textwrap; import re; src=inspect.getsource(s.ProjectState.rename_model); print(src)\"\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479696,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 5540,
+            "completion_tokens": 1779,
+            "total_tokens": 7319,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1650,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 2048
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0295694
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n    def rename_model(self, app_label, old_name, new_name):\n        # Add a new model.\n        old_name_lower = old_name.lower()\n        new_name_lower = new_name.lower()\n        renamed_model = self.models[app_label, old_name_lower].clone()\n        renamed_model.name = new_name\n        self.models[app_label, new_name_lower] = renamed_model\n        # Repoint all fields pointing to the old model to the new one.\n        old_model_tuple = (app_label, old_name_lower)\n        new_remote_model = f'{app_label}.{new_name}'\n        to_reload = set()\n        for model_state, name, field, reference in get_references(self, old_model_tuple):\n            changed_field = None\n            if reference.to:\n                changed_field = field.clone()\n                changed_field.remote_field.model = new_remote_model\n            if reference.through:\n                if changed_field is None:\n                    changed_field = field.clone()\n                changed_field.remote_field.through = new_remote_model\n            if changed_field:\n                model_state.fields[name] = changed_field\n                to_reload.add((model_state.app_label, model_state.name_lower))\n        if self._relations is not None:\n            old_name_key = app_label, old_name_lower\n            new_name_key = app_label, new_name_lower\n            if old_name_key in self._relations:\n                self._relations[new_name_key] = self._relations.pop(old_name_key)\n            for model_relations in self._relations.values():\n                if old_name_key in model_relations:\n                    model_relations[new_name_key] = model_relations.pop(old_name_key)\n        # Reload models related to old model before removing the old model.\n        self.reload_models(to_reload, delay=True)\n        # Remove the old model.\n        self.remove_model(app_label, old_name_lower)\n        self.reload_model(app_label, new_name_lower, delay=True)\n\n</output>",
+      "timestamp": 1765479726.5573075
+    },
+    {
+      "role": "assistant",
+      "content": "Need to issue one command; next run python introspection for Options fields.\nTHOUGHT: I need a reliable way to detect whether a model\u2019s `db_table` is explicitly set (vs the auto-generated default). Django\u2019s `Options` typically tracks explicitly provided Meta attributes in `original_attrs`. I\u2019ll quickly introspect `django.db.models.options.Options` and confirm how `original_attrs` works and whether `db_table` appears there when set.\n\n```bash\ncd /testbed && python - <<'PY'\nimport inspect\nfrom django.db.models.options import Options\nprint(\"Has original_attrs:\", hasattr(Options, \"original_attrs\"))\nprint(\"Options.__init__ contains original_attrs?\", \"original_attrs\" in inspect.getsource(Options.__init__))\nprint(\"Options.contribute_to_class contains original_attrs?\", \"original_attrs\" in inspect.getsource(Options.contribute_to_class))\nPY\n```",
+      "timestamp": 1765479744.6081116,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgDOY7HDrhAFtpPApbnhxM45T7TW",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "Need to issue one command; next run python introspection for Options fields.\nTHOUGHT: I need a reliable way to detect whether a model\u2019s `db_table` is explicitly set (vs the auto-generated default). Django\u2019s `Options` typically tracks explicitly provided Meta attributes in `original_attrs`. I\u2019ll quickly introspect `django.db.models.options.Options` and confirm how `original_attrs` works and whether `db_table` appears there when set.\n\n```bash\ncd /testbed && python - <<'PY'\nimport inspect\nfrom django.db.models.options import Options\nprint(\"Has original_attrs:\", hasattr(Options, \"original_attrs\"))\nprint(\"Options.__init__ contains original_attrs?\", \"original_attrs\" in inspect.getsource(Options.__init__))\nprint(\"Options.contribute_to_class contains original_attrs?\", \"original_attrs\" in inspect.getsource(Options.contribute_to_class))\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479726,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6076,
+            "completion_tokens": 898,
+            "total_tokens": 6974,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 700,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.020433
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nHas original_attrs: False\nOptions.__init__ contains original_attrs? False\nOptions.contribute_to_class contains original_attrs? True\n</output>",
+      "timestamp": 1765479745.3831608
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The previous check shows `Options` doesn\u2019t expose `original_attrs` as an attribute, but `contribute_to_class()` references it. I need to read that method to see what it uses to mark explicitly-set Meta options like `db_table`, so I can use the right signal in `RenameModel` to decide when it should be a no-op.\n\n```bash\ncd /testbed && python - <<'PY'\nimport inspect\nfrom django.db.models.options import Options\nprint(inspect.getsource(Options.contribute_to_class))\nPY\n```",
+      "timestamp": 1765479748.5806506,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgDhpqn9rrUpMaNXWKgisnNdYyew",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The previous check shows `Options` doesn\u2019t expose `original_attrs` as an attribute, but `contribute_to_class()` references it. I need to read that method to see what it uses to mark explicitly-set Meta options like `db_table`, so I can use the right signal in `RenameModel` to decide when it should be a no-op.\n\n```bash\ncd /testbed && python - <<'PY'\nimport inspect\nfrom django.db.models.options import Options\nprint(inspect.getsource(Options.contribute_to_class))\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479745,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6310,
+            "completion_tokens": 154,
+            "total_tokens": 6464,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 29,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 5760
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0023765
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n    def contribute_to_class(self, cls, name):\n        from django.db import connection\n        from django.db.backends.utils import truncate_name\n\n        cls._meta = self\n        self.model = cls\n        # First, construct the default values for these options.\n        self.object_name = cls.__name__\n        self.model_name = self.object_name.lower()\n        self.verbose_name = camel_case_to_spaces(self.object_name)\n\n        # Store the original user-defined values for each option,\n        # for use when serializing the model definition\n        self.original_attrs = {}\n\n        # Next, apply any overridden values from 'class Meta'.\n        if self.meta:\n            meta_attrs = self.meta.__dict__.copy()\n            for name in self.meta.__dict__:\n                # Ignore any private attributes that Django doesn't care about.\n                # NOTE: We can't modify a dictionary's contents while looping\n                # over it, so we loop over the *original* dictionary instead.\n                if name.startswith('_'):\n                    del meta_attrs[name]\n            for attr_name in DEFAULT_NAMES:\n                if attr_name in meta_attrs:\n                    setattr(self, attr_name, meta_attrs.pop(attr_name))\n                    self.original_attrs[attr_name] = getattr(self, attr_name)\n                elif hasattr(self.meta, attr_name):\n                    setattr(self, attr_name, getattr(self.meta, attr_name))\n                    self.original_attrs[attr_name] = getattr(self, attr_name)\n\n            self.unique_together = normalize_together(self.unique_together)\n            self.index_together = normalize_together(self.index_together)\n            # App label/class name interpolation for names of constraints and\n            # indexes.\n            if not getattr(cls._meta, 'abstract', False):\n                for attr_name in {'constraints', 'indexes'}:\n                    objs = getattr(self, attr_name, [])\n                    setattr(self, attr_name, self._format_names_with_class(cls, objs))\n\n            # verbose_name_plural is a special case because it uses a 's'\n            # by default.\n            if self.verbose_name_plural is None:\n                self.verbose_name_plural = format_lazy('{}s', self.verbose_name)\n\n            # order_with_respect_and ordering are mutually exclusive.\n            self._ordering_clash = bool(self.ordering and self.order_with_respect_to)\n\n            # Any leftover attributes must be invalid.\n            if meta_attrs != {}:\n                raise TypeError(\"'class Meta' got invalid attribute(s): %s\" % ','.join(meta_attrs))\n        else:\n            self.verbose_name_plural = format_lazy('{}s', self.verbose_name)\n        del self.meta\n\n        # If the db_table wasn't provided, use the app_label + model_name.\n        if not self.db_table:\n            self.db_table = \"%s_%s\" % (self.app_label, self.model_name)\n            self.db_table = truncate_name(self.db_table, connection.ops.max_name_length())\n\n</output>",
+      "timestamp": 1765479749.0703132
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: To ensure that making `RenameModel` a no-op when `db_table` is fixed won\u2019t break auto-created M2M through tables/columns, I need to inspect how Django generates intermediary models for `ManyToManyField` (table/column naming). I\u2019ll locate and view the `create_many_to_many_intermediary_model` implementation.\n\n```bash\ncd /testbed && grep -Rns \"def create_many_to_many_intermediary_model\" -n django/db/models | head -n 20\n```",
+      "timestamp": 1765479819.1364114,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgDlxsr0xqVIQKzpBkQKvUze4lmr",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: To ensure that making `RenameModel` a no-op when `db_table` is fixed won\u2019t break auto-created M2M through tables/columns, I need to inspect how Django generates intermediary models for `ManyToManyField` (table/column naming). I\u2019ll locate and view the `create_many_to_many_intermediary_model` implementation.\n\n```bash\ncd /testbed && grep -Rns \"def create_many_to_many_intermediary_model\" -n django/db/models | head -n 20\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479749,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 7034,
+            "completion_tokens": 3552,
+            "total_tokens": 10586,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3432,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 3712
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0545111
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndjango/db/models/fields/related.py:1102:def create_many_to_many_intermediary_model(field, klass):\n</output>",
+      "timestamp": 1765479819.3828716
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll read the intermediary model creation logic to see whether its db_table depends on the model name even when the main model has an explicit db_table. That impacts whether skipping the M2M renames is correct when `db_table` is set.\n\n```bash\ncd /testbed && nl -ba django/db/models/fields/related.py | sed -n '1080,1180p'\n```",
+      "timestamp": 1765479821.0348163,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgEtuEv96aTJJPKl4XgNF3BzkfMD",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll read the intermediary model creation logic to see whether its db_table depends on the model name even when the main model has an explicit db_table. That impacts whether skipping the M2M renames is correct when `db_table` is set.\n\n```bash\ncd /testbed && nl -ba django/db/models/fields/related.py | sed -n '1080,1180p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479819,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 7194,
+            "completion_tokens": 89,
+            "total_tokens": 7283,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0138355
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1080\t        return name, path, args, kwargs\n  1081\t\n  1082\t    def formfield(self, **kwargs):\n  1083\t        if self.remote_field.parent_link:\n  1084\t            return None\n  1085\t        return super().formfield(**kwargs)\n  1086\t\n  1087\t    def save_form_data(self, instance, data):\n  1088\t        if isinstance(data, self.remote_field.model):\n  1089\t            setattr(instance, self.name, data)\n  1090\t        else:\n  1091\t            setattr(instance, self.attname, data)\n  1092\t            # Remote field object must be cleared otherwise Model.save()\n  1093\t            # will reassign attname using the related object pk.\n  1094\t            if data is None:\n  1095\t                setattr(instance, self.name, data)\n  1096\t\n  1097\t    def _check_unique(self, **kwargs):\n  1098\t        # Override ForeignKey since check isn't applicable here.\n  1099\t        return []\n  1100\t\n  1101\t\n  1102\tdef create_many_to_many_intermediary_model(field, klass):\n  1103\t    from django.db import models\n  1104\t\n  1105\t    def set_managed(model, related, through):\n  1106\t        through._meta.managed = model._meta.managed or related._meta.managed\n  1107\t\n  1108\t    to_model = resolve_relation(klass, field.remote_field.model)\n  1109\t    name = '%s_%s' % (klass._meta.object_name, field.name)\n  1110\t    lazy_related_operation(set_managed, klass, to_model, name)\n  1111\t\n  1112\t    to = make_model_tuple(to_model)[1]\n  1113\t    from_ = klass._meta.model_name\n  1114\t    if to == from_:\n  1115\t        to = 'to_%s' % to\n  1116\t        from_ = 'from_%s' % from_\n  1117\t\n  1118\t    meta = type('Meta', (), {\n  1119\t        'db_table': field._get_m2m_db_table(klass._meta),\n  1120\t        'auto_created': klass,\n  1121\t        'app_label': klass._meta.app_label,\n  1122\t        'db_tablespace': klass._meta.db_tablespace,\n  1123\t        'unique_together': (from_, to),\n  1124\t        'verbose_name': _('%(from)s-%(to)s relationship') % {'from': from_, 'to': to},\n  1125\t        'verbose_name_plural': _('%(from)s-%(to)s relationships') % {'from': from_, 'to': to},\n  1126\t        'apps': field.model._meta.apps,\n  1127\t    })\n  1128\t    # Construct and return the new class.\n  1129\t    return type(name, (models.Model,), {\n  1130\t        'Meta': meta,\n  1131\t        '__module__': klass.__module__,\n  1132\t        from_: models.ForeignKey(\n  1133\t            klass,\n  1134\t            related_name='%s+' % name,\n  1135\t            db_tablespace=field.db_tablespace,\n  1136\t            db_constraint=field.remote_field.db_constraint,\n  1137\t            on_delete=CASCADE,\n  1138\t        ),\n  1139\t        to: models.ForeignKey(\n  1140\t            to_model,\n  1141\t            related_name='%s+' % name,\n  1142\t            db_tablespace=field.db_tablespace,\n  1143\t            db_constraint=field.remote_field.db_constraint,\n  1144\t            on_delete=CASCADE,\n  1145\t        )\n  1146\t    })\n  1147\t\n  1148\t\n  1149\tclass ManyToManyField(RelatedField):\n  1150\t    \"\"\"\n  1151\t    Provide a many-to-many relation by using an intermediary model that\n  1152\t    holds two ForeignKey fields pointed at the two sides of the relation.\n  1153\t\n  1154\t    Unless a ``through`` model was provided, ManyToManyField will use the\n  1155\t    create_many_to_many_intermediary_model factory to automatically generate\n  1156\t    the intermediary model.\n  1157\t    \"\"\"\n  1158\t\n  1159\t    # Field flags\n  1160\t    many_to_many = True\n  1161\t    many_to_one = False\n  1162\t    one_to_many = False\n  1163\t    one_to_one = False\n  1164\t\n  1165\t    rel_class = ManyToManyRel\n  1166\t\n  1167\t    description = _(\"Many-to-many relationship\")\n  1168\t\n  1169\t    def __init__(self, to, related_name=None, related_query_name=None,\n  1170\t                 limit_choices_to=None, symmetrical=None, through=None,\n  1171\t                 through_fields=None, db_constraint=True, db_table=None,\n  1172\t                 swappable=True, **kwargs):\n  1173\t        try:\n  1174\t            to._meta\n  1175\t        except AttributeError:\n  1176\t            if not isinstance(to, str):\n  1177\t                raise TypeError(\n  1178\t                    '%s(%r) is invalid. First parameter to ManyToManyField '\n  1179\t                    'must be either a model, a model name, or the string %r' % (\n  1180\t                        self.__class__.__name__, to, RECURSIVE_RELATIONSHIP_CONSTANT,\n</output>",
+      "timestamp": 1765479821.30316
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The reported behavior implies `schema_editor.alter_db_table()` (or related `alter_field()` calls) is doing work even when the table name doesn\u2019t actually change. I need to inspect the base `alter_db_table()` implementation (and possibly backend overrides) to see whether it early-returns when old/new names match and where FK churn might be triggered.\n\n```bash\ncd /testbed && python - <<'PY'\nimport inspect\nfrom django.db.backends.base.schema import BaseDatabaseSchemaEditor\nprint(inspect.getsource(BaseDatabaseSchemaEditor.alter_db_table))\nPY\n```",
+      "timestamp": 1765479832.3397074,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgEvMwdhSp4S616pyk5Q4b3OwL79",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The reported behavior implies `schema_editor.alter_db_table()` (or related `alter_field()` calls) is doing work even when the table name doesn\u2019t actually change. I need to inspect the base `alter_db_table()` implementation (and possibly backend overrides) to see whether it early-returns when old/new names match and where FK churn might be triggered.\n\n```bash\ncd /testbed && python - <<'PY'\nimport inspect\nfrom django.db.backends.base.schema import BaseDatabaseSchemaEditor\nprint(inspect.getsource(BaseDatabaseSchemaEditor.alter_db_table))\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479821,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8552,
+            "completion_tokens": 391,
+            "total_tokens": 8943,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 260,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 6784
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0079212
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n    def alter_db_table(self, model, old_db_table, new_db_table):\n        \"\"\"Rename the table a model points to.\"\"\"\n        if (old_db_table == new_db_table or\n            (self.connection.features.ignores_table_name_case and\n                old_db_table.lower() == new_db_table.lower())):\n            return\n        self.execute(self.sql_rename_table % {\n            \"old_table\": self.quote_name(old_db_table),\n            \"new_table\": self.quote_name(new_db_table),\n        })\n        # Rename all references to the old table name.\n        for sql in self.deferred_sql:\n            if isinstance(sql, Statement):\n                sql.rename_table_references(old_db_table, new_db_table)\n\n</output>",
+      "timestamp": 1765479833.5131917
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to determine whether an auto-created M2M through table/columns change when a model is renamed but its `db_table` is explicitly set. That depends on `ManyToManyField._get_m2m_db_table()` and related naming helpers, so I\u2019ll locate and inspect that method.\n\n```bash\ncd /testbed && grep -Rns \"def _get_m2m_db_table\" django/db/models/fields/related.py\n```",
+      "timestamp": 1765479884.8752913,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgF7ayBmgZRlVbeXb9zrvjrfmVsW",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to determine whether an auto-created M2M through table/columns change when a model is renamed but its `db_table` is explicitly set. That depends on `ManyToManyField._get_m2m_db_table()` and related naming helpers, so I\u2019ll locate and inspect that method.\n\n```bash\ncd /testbed && grep -Rns \"def _get_m2m_db_table\" django/db/models/fields/related.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479833,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8844,
+            "completion_tokens": 2976,
+            "total_tokens": 11820,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2870,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.055657
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n1570:    def _get_m2m_db_table(self, opts):\n</output>",
+      "timestamp": 1765479885.053361
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll read `_get_m2m_db_table()` to see whether the default M2M table name incorporates `opts.db_table` (which would be constant if explicitly set) or the model name, and therefore whether the M2M rename logic in `RenameModel` should be skipped too.\n\n```bash\ncd /testbed && nl -ba django/db/models/fields/related.py | sed -n '1560,1605p'\n```",
+      "timestamp": 1765479887.322887,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgFxKVooseSNLfpxCYJLsLtRBQ3c",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll read `_get_m2m_db_table()` to see whether the default M2M table name incorporates `opts.db_table` (which would be constant if explicitly set) or the model name, and therefore whether the M2M rename logic in `RenameModel` should be skipped too.\n\n```bash\ncd /testbed && nl -ba django/db/models/fields/related.py | sed -n '1560,1605p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479885,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8982,
+            "completion_tokens": 99,
+            "total_tokens": 9081,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0048069
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1560\t            intermediate_infos = join2_initial.get_path_from_parent(join1_final.model)\n  1561\t\n  1562\t        return [*join1infos, *intermediate_infos, *join2infos]\n  1563\t\n  1564\t    def get_path_info(self, filtered_relation=None):\n  1565\t        return self._get_path_info(direct=True, filtered_relation=filtered_relation)\n  1566\t\n  1567\t    def get_reverse_path_info(self, filtered_relation=None):\n  1568\t        return self._get_path_info(direct=False, filtered_relation=filtered_relation)\n  1569\t\n  1570\t    def _get_m2m_db_table(self, opts):\n  1571\t        \"\"\"\n  1572\t        Function that can be curried to provide the m2m table name for this\n  1573\t        relation.\n  1574\t        \"\"\"\n  1575\t        if self.remote_field.through is not None:\n  1576\t            return self.remote_field.through._meta.db_table\n  1577\t        elif self.db_table:\n  1578\t            return self.db_table\n  1579\t        else:\n  1580\t            m2m_table_name = '%s_%s' % (utils.strip_quotes(opts.db_table), self.name)\n  1581\t            return utils.truncate_name(m2m_table_name, connection.ops.max_name_length())\n  1582\t\n  1583\t    def _get_m2m_attr(self, related, attr):\n  1584\t        \"\"\"\n  1585\t        Function that can be curried to provide the source accessor or DB\n  1586\t        column name for the m2m table.\n  1587\t        \"\"\"\n  1588\t        cache_attr = '_m2m_%s_cache' % attr\n  1589\t        if hasattr(self, cache_attr):\n  1590\t            return getattr(self, cache_attr)\n  1591\t        if self.remote_field.through_fields is not None:\n  1592\t            link_field_name = self.remote_field.through_fields[0]\n  1593\t        else:\n  1594\t            link_field_name = None\n  1595\t        for f in self.remote_field.through._meta.fields:\n  1596\t            if (f.is_relation and f.remote_field.model == related.related_model and\n  1597\t                    (link_field_name is None or link_field_name == f.name)):\n  1598\t                setattr(self, cache_attr, getattr(f, attr))\n  1599\t                return getattr(self, cache_attr)\n  1600\t\n  1601\t    def _get_m2m_reverse_attr(self, related, attr):\n  1602\t        \"\"\"\n  1603\t        Function that can be curried to provide the related accessor or DB\n  1604\t        column name for the m2m table.\n  1605\t        \"\"\"\n</output>",
+      "timestamp": 1765479887.5020106
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: To align the fix with existing expectations, I should look for any existing tests or references about `RenameModel` combined with `db_table` (or similar regression notes). I\u2019ll search the test suite for patterns mentioning `RenameModel` and `db_table`.\n\n```bash\ncd /testbed && grep -Rns \"RenameModel.*db_table\\|db_table.*RenameModel\" tests | head -n 50\n```",
+      "timestamp": 1765479972.3079007,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgFzTrScop8kFvJWBjcUXTTUKaYO",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: To align the fix with existing expectations, I should look for any existing tests or references about `RenameModel` combined with `db_table` (or similar regression notes). I\u2019ll search the test suite for patterns mentioning `RenameModel` and `db_table`.\n\n```bash\ncd /testbed && grep -Rns \"RenameModel.*db_table\\|db_table.*RenameModel\" tests | head -n 50\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479887,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 9721,
+            "completion_tokens": 4441,
+            "total_tokens": 14162,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 4341,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 5760
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.06871375
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765479992.2922382
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The unnecessary DB work comes from `RenameModel.database_forwards()` always calling `schema_editor.alter_field()` on all related FKs, even when the underlying table name doesn\u2019t change (e.g., when `db_table` is explicitly set). That triggers FK drop/recreate on Postgres and table rebuilds on SQLite. The correct fix is to only run the \u201calter related fields pointing to us\u201d loop when the actual DB table name changes; otherwise, it should be skipped. I\u2019ll patch `RenameModel` accordingly.\n\n```bash\ncd /testbed && apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: django/db/migrations/operations/models.py\n@@\n     def database_forwards(self, app_label, schema_editor, from_state, to_state):\n         new_model = to_state.apps.get_model(app_label, self.new_name)\n         if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n             old_model = from_state.apps.get_model(app_label, self.old_name)\n+            old_db_table = old_model._meta.db_table\n+            new_db_table = new_model._meta.db_table\n+            same_db_table = (\n+                old_db_table == new_db_table or\n+                (\n+                    schema_editor.connection.features.ignores_table_name_case and\n+                    old_db_table.lower() == new_db_table.lower()\n+                )\n+            )\n             # Move the main table\n             schema_editor.alter_db_table(\n                 new_model,\n-                old_model._meta.db_table,\n-                new_model._meta.db_table,\n+                old_db_table,\n+                new_db_table,\n             )\n-            # Alter the fields pointing to us\n-            for related_object in old_model._meta.related_objects:\n-                if related_object.related_model == old_model:\n-                    model = new_model\n-                    related_key = (app_label, self.new_name_lower)\n-                else:\n-                    model = related_object.related_model\n-                    related_key = (\n-                        related_object.related_model._meta.app_label,\n-                        related_object.related_model._meta.model_name,\n-                    )\n-                to_field = to_state.apps.get_model(\n-                    *related_key\n-                )._meta.get_field(related_object.field.name)\n-                schema_editor.alter_field(\n-                    model,\n-                    related_object.field,\n-                    to_field,\n-                )\n+            # Only update constraints on referencing columns when the rename\n+            # results in an actual table rename. If the underlying table name\n+            # doesn't change (e.g. model has an explicit db_table), updating\n+            # the related fields is unnecessary and may trigger backend-specific\n+            # side effects (e.g. FK drop/recreate on PostgreSQL, table rebuilds\n+            # on SQLite).\n+            if not same_db_table:\n+                # Alter the fields pointing to us\n+                for related_object in old_model._meta.related_objects:\n+                    if related_object.related_model == old_model:\n+                        model = new_model\n+                        related_key = (app_label, self.new_name_lower)\n+                    else:\n+                        model = related_object.related_model\n+                        related_key = (\n+                            related_object.related_model._meta.app_label,\n+                            related_object.related_model._meta.model_name,\n+                        )\n+                    to_field = to_state.apps.get_model(\n+                        *related_key\n+                    )._meta.get_field(related_object.field.name)\n+                    schema_editor.alter_field(\n+                        model,\n+                        related_object.field,\n+                        to_field,\n+                    )\n             # Rename M2M fields whose name is based on this model's name.\n             fields = zip(old_model._meta.local_many_to_many, new_model._meta.local_many_to_many)\n             for (old_field, new_field) in fields:\n                 # Skip self-referential fields as these are renamed above.\n*** End Patch\nPATCH\n```",
+      "timestamp": 1765480209.0697293,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgHgLFKEZddI58jMhreqRiZC3Aqr",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The unnecessary DB work comes from `RenameModel.database_forwards()` always calling `schema_editor.alter_field()` on all related FKs, even when the underlying table name doesn\u2019t change (e.g., when `db_table` is explicitly set). That triggers FK drop/recreate on Postgres and table rebuilds on SQLite. The correct fix is to only run the \u201calter related fields pointing to us\u201d loop when the actual DB table name changes; otherwise, it should be skipped. I\u2019ll patch `RenameModel` accordingly.\n\n```bash\ncd /testbed && apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: django/db/migrations/operations/models.py\n@@\n     def database_forwards(self, app_label, schema_editor, from_state, to_state):\n         new_model = to_state.apps.get_model(app_label, self.new_name)\n         if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n             old_model = from_state.apps.get_model(app_label, self.old_name)\n+            old_db_table = old_model._meta.db_table\n+            new_db_table = new_model._meta.db_table\n+            same_db_table = (\n+                old_db_table == new_db_table or\n+                (\n+                    schema_editor.connection.features.ignores_table_name_case and\n+                    old_db_table.lower() == new_db_table.lower()\n+                )\n+            )\n             # Move the main table\n             schema_editor.alter_db_table(\n                 new_model,\n-                old_model._meta.db_table,\n-                new_model._meta.db_table,\n+                old_db_table,\n+                new_db_table,\n             )\n-            # Alter the fields pointing to us\n-            for related_object in old_model._meta.related_objects:\n-                if related_object.related_model == old_model:\n-                    model = new_model\n-                    related_key = (app_label, self.new_name_lower)\n-                else:\n-                    model = related_object.related_model\n-                    related_key = (\n-                        related_object.related_model._meta.app_label,\n-                        related_object.related_model._meta.model_name,\n-                    )\n-                to_field = to_state.apps.get_model(\n-                    *related_key\n-                )._meta.get_field(related_object.field.name)\n-                schema_editor.alter_field(\n-                    model,\n-                    related_object.field,\n-                    to_field,\n-                )\n+            # Only update constraints on referencing columns when the rename\n+            # results in an actual table rename. If the underlying table name\n+            # doesn't change (e.g. model has an explicit db_table), updating\n+            # the related fields is unnecessary and may trigger backend-specific\n+            # side effects (e.g. FK drop/recreate on PostgreSQL, table rebuilds\n+            # on SQLite).\n+            if not same_db_table:\n+                # Alter the fields pointing to us\n+                for related_object in old_model._meta.related_objects:\n+                    if related_object.related_model == old_model:\n+                        model = new_model\n+                        related_key = (app_label, self.new_name_lower)\n+                    else:\n+                        model = related_object.related_model\n+                        related_key = (\n+                            related_object.related_model._meta.app_label,\n+                            related_object.related_model._meta.model_name,\n+                        )\n+                    to_field = to_state.apps.get_model(\n+                        *related_key\n+                    )._meta.get_field(related_object.field.name)\n+                    schema_editor.alter_field(\n+                        model,\n+                        related_object.field,\n+                        to_field,\n+                    )\n             # Rename M2M fields whose name is based on this model's name.\n             fields = zip(old_model._meta.local_many_to_many, new_model._meta.local_many_to_many)\n             for (old_field, new_field) in fields:\n                 # Skip self-referential fields as these are renamed above.\n*** End Patch\nPATCH\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765479992,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 9837,
+            "completion_tokens": 16007,
+            "total_tokens": 25844,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 15179,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 4736
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.22226155
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>127</returncode>\n<output>\nbash: line 1: apply_patch: command not found\n</output>",
+      "timestamp": 1765480209.4362204
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: `apply_patch` isn\u2019t available in this environment, so I\u2019ll patch the `RenameModel.database_forwards()` implementation by doing an exact string replacement via a short Python script. The change will compute whether the underlying table name actually changes (respecting case-insensitive backends) and only run the expensive `alter_field()` loop for related foreign keys when a real table rename occurs.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/db/migrations/operations/models.py\")\ndata = path.read_text()\n\nold = \"\"\"    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n        new_model = to_state.apps.get_model(app_label, self.new_name)\n        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n            old_model = from_state.apps.get_model(app_label, self.old_name)\n            # Move the main table\n            schema_editor.alter_db_table(\n                new_model,\n                old_model._meta.db_table,\n                new_model._meta.db_table,\n            )\n            # Alter the fields pointing to us\n            for related_object in old_model._meta.related_objects:\n                if related_object.related_model == old_model:\n                    model = new_model\n                    related_key = (app_label, self.new_name_lower)\n                else:\n                    model = related_object.related_model\n                    related_key = (\n                        related_object.related_model._meta.app_label,\n                        related_object.related_model._meta.model_name,\n                    )\n                to_field = to_state.apps.get_model(\n                    *related_key\n                )._meta.get_field(related_object.field.name)\n                schema_editor.alter_field(\n                    model,\n                    related_object.field,\n                    to_field,\n                )\n            # Rename M2M fields whose name is based on this model's name.\n\"\"\"\n\nnew = \"\"\"    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n        new_model = to_state.apps.get_model(app_label, self.new_name)\n        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n            old_model = from_state.apps.get_model(app_label, self.old_name)\n            old_db_table = old_model._meta.db_table\n            new_db_table = new_model._meta.db_table\n            same_db_table = (\n                old_db_table == new_db_table or\n                (\n                    schema_editor.connection.features.ignores_table_name_case and\n                    old_db_table.lower() == new_db_table.lower()\n                )\n            )\n            # Move the main table\n            schema_editor.alter_db_table(\n                new_model,\n                old_db_table,\n                new_db_table,\n            )\n            # Only update constraints on referencing columns when the rename\n            # results in an actual table rename. If the underlying table name\n            # doesn't change (e.g. model has an explicit db_table), updating\n            # the related fields is unnecessary and may trigger backend-specific\n            # side effects (e.g. FK drop/recreate on PostgreSQL, table rebuilds\n            # on SQLite).\n            if not same_db_table:\n                # Alter the fields pointing to us\n                for related_object in old_model._meta.related_objects:\n                    if related_object.related_model == old_model:\n                        model = new_model\n                        related_key = (app_label, self.new_name_lower)\n                    else:\n                        model = related_object.related_model\n                        related_key = (\n                            related_object.related_model._meta.app_label,\n                            related_object.related_model._meta.model_name,\n                        )\n                    to_field = to_state.apps.get_model(\n                        *related_key\n                    )._meta.get_field(related_object.field.name)\n                    schema_editor.alter_field(\n                        model,\n                        related_object.field,\n                        to_field,\n                    )\n            # Rename M2M fields whose name is based on this model's name.\n\"\"\"\n\nif old not in data:\n    raise SystemExit(\"Expected source block not found; aborting to avoid a bad patch.\")\n\npath.write_text(data.replace(old, new, 1))\nprint(\"Patched:\", path)\nPY\n```",
+      "timestamp": 1765480218.230732,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgLBblRgj2MwTod9E3ehR1bX1QdW",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: `apply_patch` isn\u2019t available in this environment, so I\u2019ll patch the `RenameModel.database_forwards()` implementation by doing an exact string replacement via a short Python script. The change will compute whether the underlying table name actually changes (respecting case-insensitive backends) and only run the expensive `alter_field()` loop for related foreign keys when a real table rename occurs.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/db/migrations/operations/models.py\")\ndata = path.read_text()\n\nold = \"\"\"    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n        new_model = to_state.apps.get_model(app_label, self.new_name)\n        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n            old_model = from_state.apps.get_model(app_label, self.old_name)\n            # Move the main table\n            schema_editor.alter_db_table(\n                new_model,\n                old_model._meta.db_table,\n                new_model._meta.db_table,\n            )\n            # Alter the fields pointing to us\n            for related_object in old_model._meta.related_objects:\n                if related_object.related_model == old_model:\n                    model = new_model\n                    related_key = (app_label, self.new_name_lower)\n                else:\n                    model = related_object.related_model\n                    related_key = (\n                        related_object.related_model._meta.app_label,\n                        related_object.related_model._meta.model_name,\n                    )\n                to_field = to_state.apps.get_model(\n                    *related_key\n                )._meta.get_field(related_object.field.name)\n                schema_editor.alter_field(\n                    model,\n                    related_object.field,\n                    to_field,\n                )\n            # Rename M2M fields whose name is based on this model's name.\n\"\"\"\n\nnew = \"\"\"    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n        new_model = to_state.apps.get_model(app_label, self.new_name)\n        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n            old_model = from_state.apps.get_model(app_label, self.old_name)\n            old_db_table = old_model._meta.db_table\n            new_db_table = new_model._meta.db_table\n            same_db_table = (\n                old_db_table == new_db_table or\n                (\n                    schema_editor.connection.features.ignores_table_name_case and\n                    old_db_table.lower() == new_db_table.lower()\n                )\n            )\n            # Move the main table\n            schema_editor.alter_db_table(\n                new_model,\n                old_db_table,\n                new_db_table,\n            )\n            # Only update constraints on referencing columns when the rename\n            # results in an actual table rename. If the underlying table name\n            # doesn't change (e.g. model has an explicit db_table), updating\n            # the related fields is unnecessary and may trigger backend-specific\n            # side effects (e.g. FK drop/recreate on PostgreSQL, table rebuilds\n            # on SQLite).\n            if not same_db_table:\n                # Alter the fields pointing to us\n                for related_object in old_model._meta.related_objects:\n                    if related_object.related_model == old_model:\n                        model = new_model\n                        related_key = (app_label, self.new_name_lower)\n                    else:\n                        model = related_object.related_model\n                        related_key = (\n                            related_object.related_model._meta.app_label,\n                            related_object.related_model._meta.model_name,\n                        )\n                    to_field = to_state.apps.get_model(\n                        *related_key\n                    )._meta.get_field(related_object.field.name)\n                    schema_editor.alter_field(\n                        model,\n                        related_object.field,\n                        to_field,\n                    )\n            # Rename M2M fields whose name is based on this model's name.\n\"\"\"\n\nif old not in data:\n    raise SystemExit(\"Expected source block not found; aborting to avoid a bad patch.\")\n\npath.write_text(data.replace(old, new, 1))\nprint(\"Patched:\", path)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480209,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 10694,
+            "completion_tokens": 1209,
+            "total_tokens": 11903,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 360,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.023754499999999998
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nPatched: django/db/migrations/operations/models.py\n</output>",
+      "timestamp": 1765480219.1291015
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now I should sanity-check the modified section for indentation/syntax and ensure the file still imports/uses `cached_property` etc. I\u2019ll print the relevant part of `models.py` around `RenameModel.database_forwards()`.\n\n```bash\ncd /testbed && nl -ba django/db/migrations/operations/models.py | sed -n '300,380p'\n```",
+      "timestamp": 1765480222.1793938,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgLL8wc9C75VFsYN4PpBwCtDunn4",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now I should sanity-check the modified section for indentation/syntax and ensure the file still imports/uses `cached_property` etc. I\u2019ll print the relevant part of `models.py` around `RenameModel.database_forwards()`.\n\n```bash\ncd /testbed && nl -ba django/db/migrations/operations/models.py | sed -n '300,380p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480219,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 11571,
+            "completion_tokens": 83,
+            "total_tokens": 11654,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 8960
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.007299249999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   300\t\n   301\t    @cached_property\n   302\t    def new_name_lower(self):\n   303\t        return self.new_name.lower()\n   304\t\n   305\t    def deconstruct(self):\n   306\t        kwargs = {\n   307\t            'old_name': self.old_name,\n   308\t            'new_name': self.new_name,\n   309\t        }\n   310\t        return (\n   311\t            self.__class__.__qualname__,\n   312\t            [],\n   313\t            kwargs\n   314\t        )\n   315\t\n   316\t    def state_forwards(self, app_label, state):\n   317\t        state.rename_model(app_label, self.old_name, self.new_name)\n   318\t\n   319\t    def database_forwards(self, app_label, schema_editor, from_state, to_state):\n   320\t        new_model = to_state.apps.get_model(app_label, self.new_name)\n   321\t        if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n   322\t            old_model = from_state.apps.get_model(app_label, self.old_name)\n   323\t            old_db_table = old_model._meta.db_table\n   324\t            new_db_table = new_model._meta.db_table\n   325\t            same_db_table = (\n   326\t                old_db_table == new_db_table or\n   327\t                (\n   328\t                    schema_editor.connection.features.ignores_table_name_case and\n   329\t                    old_db_table.lower() == new_db_table.lower()\n   330\t                )\n   331\t            )\n   332\t            # Move the main table\n   333\t            schema_editor.alter_db_table(\n   334\t                new_model,\n   335\t                old_db_table,\n   336\t                new_db_table,\n   337\t            )\n   338\t            # Only update constraints on referencing columns when the rename\n   339\t            # results in an actual table rename. If the underlying table name\n   340\t            # doesn't change (e.g. model has an explicit db_table), updating\n   341\t            # the related fields is unnecessary and may trigger backend-specific\n   342\t            # side effects (e.g. FK drop/recreate on PostgreSQL, table rebuilds\n   343\t            # on SQLite).\n   344\t            if not same_db_table:\n   345\t                # Alter the fields pointing to us\n   346\t                for related_object in old_model._meta.related_objects:\n   347\t                    if related_object.related_model == old_model:\n   348\t                        model = new_model\n   349\t                        related_key = (app_label, self.new_name_lower)\n   350\t                    else:\n   351\t                        model = related_object.related_model\n   352\t                        related_key = (\n   353\t                            related_object.related_model._meta.app_label,\n   354\t                            related_object.related_model._meta.model_name,\n   355\t                        )\n   356\t                    to_field = to_state.apps.get_model(\n   357\t                        *related_key\n   358\t                    )._meta.get_field(related_object.field.name)\n   359\t                    schema_editor.alter_field(\n   360\t                        model,\n   361\t                        related_object.field,\n   362\t                        to_field,\n   363\t                    )\n   364\t            # Rename M2M fields whose name is based on this model's name.\n   365\t            fields = zip(old_model._meta.local_many_to_many, new_model._meta.local_many_to_many)\n   366\t            for (old_field, new_field) in fields:\n   367\t                # Skip self-referential fields as these are renamed above.\n   368\t                if new_field.model == new_field.related_model or not new_field.remote_field.through._meta.auto_created:\n   369\t                    continue\n   370\t                # Rename the M2M table that's based on this model's name.\n   371\t                old_m2m_model = old_field.remote_field.through\n   372\t                new_m2m_model = new_field.remote_field.through\n   373\t                schema_editor.alter_db_table(\n   374\t                    new_m2m_model,\n   375\t                    old_m2m_model._meta.db_table,\n   376\t                    new_m2m_model._meta.db_table,\n   377\t                )\n   378\t                # Rename the column in the M2M table that's based on this\n   379\t                # model's name.\n   380\t                schema_editor.alter_field(\n</output>",
+      "timestamp": 1765480222.715589
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ve implemented the conditional skip of `alter_field()` calls when the underlying db_table doesn\u2019t change. Next, I should ensure the edited file is syntactically valid and compiles cleanly to avoid any runtime errors.\n\n```bash\ncd /testbed && python -m compileall -q django/db/migrations/operations/models.py\n```",
+      "timestamp": 1765480327.2852273,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgLO7syr3gAqHV4vpip9aqmj2naG",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ve implemented the conditional skip of `alter_field()` calls when the underlying db_table doesn\u2019t change. Next, I should ensure the edited file is syntactically valid and compiles cleanly to avoid any runtime errors.\n\n```bash\ncd /testbed && python -m compileall -q django/db/migrations/operations/models.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480222,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 12615,
+            "completion_tokens": 7330,
+            "total_tokens": 19945,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 7247,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.12353424999999998
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765480329.1903586
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I want to validate the behavioral change without touching tests by running a minimal in-memory SQLite scenario: create a model with an explicit `db_table` plus another model with an FK to it, then run `RenameModel` with `collect_sql=True`. With the fix, there should be no collected SQL (true DB no-op), whereas previously it would generate FK-alter SQL and trigger table rebuilds on SQLite.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    INSTALLED_APPS=[],\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n)\n\nimport django\ndjango.setup()\n\nfrom django.db import connection, models\nfrom django.db.migrations.operations.models import RenameModel\nfrom django.db.migrations.state import ModelState, ProjectState\n\nold_state = ModelState(\n    \"app\",\n    \"Old\",\n    fields=[\n        (\"id\", models.AutoField(primary_key=True)),\n    ],\n    options={\"db_table\": \"fixed_table\"},\n)\n\nref_state = ModelState(\n    \"app\",\n    \"Ref\",\n    fields=[\n        (\"id\", models.AutoField(primary_key=True)),\n        (\"old\", models.ForeignKey(\"app.Old\", on_delete=models.CASCADE)),\n    ],\n    options={},\n)\n\nfrom_state = ProjectState()\nfrom_state.models[(\"app\", \"old\")] = old_state\nfrom_state.models[(\"app\", \"ref\")] = ref_state\n\n# Create initial schema.\nwith connection.schema_editor() as editor:\n    editor.create_model(from_state.apps.get_model(\"app\", \"Old\"))\n    editor.create_model(from_state.apps.get_model(\"app\", \"Ref\"))\n\n# Apply RenameModel state change.\nop = RenameModel(\"Old\", \"New\")\nto_state = from_state.clone()\nop.state_forwards(\"app\", to_state)\n\n# Collect SQL for database operation.\nwith connection.schema_editor(collect_sql=True) as editor:\n    op.database_forwards(\"app\", editor, from_state, to_state)\n    print(\"\\n\".join(editor.collected_sql) or \"<NO SQL>\")\nPY\n```",
+      "timestamp": 1765480467.7002687,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgN7uBNIzkcbVkmafyRU6k9gYmSP",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I want to validate the behavioral change without touching tests by running a minimal in-memory SQLite scenario: create a model with an explicit `db_table` plus another model with an FK to it, then run `RenameModel` with `collect_sql=True`. With the fix, there should be no collected SQL (true DB no-op), whereas previously it would generate FK-alter SQL and trigger table rebuilds on SQLite.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    INSTALLED_APPS=[],\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n)\n\nimport django\ndjango.setup()\n\nfrom django.db import connection, models\nfrom django.db.migrations.operations.models import RenameModel\nfrom django.db.migrations.state import ModelState, ProjectState\n\nold_state = ModelState(\n    \"app\",\n    \"Old\",\n    fields=[\n        (\"id\", models.AutoField(primary_key=True)),\n    ],\n    options={\"db_table\": \"fixed_table\"},\n)\n\nref_state = ModelState(\n    \"app\",\n    \"Ref\",\n    fields=[\n        (\"id\", models.AutoField(primary_key=True)),\n        (\"old\", models.ForeignKey(\"app.Old\", on_delete=models.CASCADE)),\n    ],\n    options={},\n)\n\nfrom_state = ProjectState()\nfrom_state.models[(\"app\", \"old\")] = old_state\nfrom_state.models[(\"app\", \"ref\")] = ref_state\n\n# Create initial schema.\nwith connection.schema_editor() as editor:\n    editor.create_model(from_state.apps.get_model(\"app\", \"Old\"))\n    editor.create_model(from_state.apps.get_model(\"app\", \"Ref\"))\n\n# Apply RenameModel state change.\nop = RenameModel(\"Old\", \"New\")\nto_state = from_state.clone()\nop.state_forwards(\"app\", to_state)\n\n# Collect SQL for database operation.\nwith connection.schema_editor(collect_sql=True) as editor:\n    op.database_forwards(\"app\", editor, from_state, to_state)\n    print(\"\\n\".join(editor.collected_sql) or \"<NO SQL>\")\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480329,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 12714,
+            "completion_tokens": 7059,
+            "total_tokens": 19773,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 6607,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 11520
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0966035
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n<NO SQL>\n</output>",
+      "timestamp": 1765480471.2287462
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to see how `RenameModel` is exercised in the existing test suite (especially cases involving `db_table` and possibly M2M/FK relationships) to ensure my change doesn\u2019t miss additional DB work. I\u2019ll scan for `RenameModel(` usage in tests to identify relevant scenarios.\n\n```bash\ncd /testbed && grep -Rns \"RenameModel(\" tests | head -n 80\n```",
+      "timestamp": 1765480504.1906178,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgPPuwzNanwRi5jjB4Dq84q9rmqF",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to see how `RenameModel` is exercised in the existing test suite (especially cases involving `db_table` and possibly M2M/FK relationships) to ensure my change doesn\u2019t miss additional DB work. I\u2019ll scan for `RenameModel(` usage in tests to identify relevant scenarios.\n\n```bash\ncd /testbed && grep -Rns \"RenameModel(\" tests | head -n 80\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480471,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 13186,
+            "completion_tokens": 2442,
+            "total_tokens": 15628,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2344,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 8832
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.04198109999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ntests/contenttypes_tests/operations_migrations/0002_rename_foo.py:27:        migrations.RenameModel('Foo', 'RenamedFoo'),\ntests/migrations/test_operations.py:606:        operation = migrations.RenameModel(\"Pony\", \"Horse\")\ntests/migrations/test_operations.py:661:        operation = migrations.RenameModel('Foo', 'Bar')\ntests/migrations/test_operations.py:668:        operation = migrations.RenameModel('Bar', 'Foo')\ntests/migrations/test_operations.py:680:        operation = migrations.RenameModel(\"Rider\", \"HorseRider\")\ntests/migrations/test_operations.py:723:        operation = migrations.RenameModel(\"ShetlandPony\", \"LittleHorse\")\ntests/migrations/test_operations.py:761:            migrations.RenameModel(\"ReflexivePony\", \"ReflexivePony2\"),\ntests/migrations/test_operations.py:785:            migrations.RenameModel(\"Pony\", \"Pony2\"),\ntests/migrations/test_operations.py:814:            migrations.RenameModel(\"Rider\", \"Rider2\"),\ntests/migrations/test_operations.py:853:            migrations.RenameModel(\"PonyRider\", \"PonyRider2\"),\ntests/migrations/test_operations.py:883:            migrations.RenameModel(old_name='Rider', new_name='Jockey'),\ntests/migrations/test_optimizer.py:84:                migrations.RenameModel(\"Foo\", \"Bar\"),\ntests/migrations/test_optimizer.py:103:                migrations.RenameModel(\"Foo\", \"Baa\"),\ntests/migrations/test_optimizer.py:104:                migrations.RenameModel(\"Baa\", \"Bar\"),\ntests/migrations/test_optimizer.py:107:                migrations.RenameModel(\"Foo\", \"Bar\"),\ntests/migrations/test_optimizer.py:858:                migrations.RenameModel(\"Foo\", \"Phou\"),\ntests/migrations/test_optimizer.py:860:                migrations.RenameModel(\"Phou\", \"Fou\"),\ntests/migrations/test_optimizer.py:878:                migrations.RenameModel(\"Foo\", \"Phou\"),\n</output>",
+      "timestamp": 1765480504.5916603
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: To ensure the change doesn\u2019t break existing behavior, I should run a focused subset of Django\u2019s test suite that covers `RenameModel`. Running all tests would be slow, so I\u2019ll execute the migrations operation tests module only.\n\n```bash\ncd /testbed && python tests/runtests.py migrations.test_operations -v 2\n```",
+      "timestamp": 1765480508.830456,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgPwluNV6HuhNwBosRVeR4qjXrHL",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: To ensure the change doesn\u2019t break existing behavior, I should run a focused subset of Django\u2019s test suite that covers `RenameModel`. Running all tests would be slow, so I\u2019ll execute the migrations operation tests module only.\n\n```bash\ncd /testbed && python tests/runtests.py migrations.test_operations -v 2\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480504,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 13725,
+            "completion_tokens": 209,
+            "total_tokens": 13934,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 128,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 8832
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.011900349999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<warning>\nThe output of your last command was too long.\nPlease try a different command that produces less output.\nIf you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.\nIf you're using grep or find and it produced too much output, you can use a more selective search pattern.\nIf you really need to see something from the full command's output, you can redirect output to a file and then search in that file.\n</warning><output_head>\nCreating test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nTesting against Django installed in '/testbed/django' with up to 8 processes\nImporting application migrations\nFound 119 test(s).\nOperations to perform:\n  Synchronize unmigrated apps: auth, contenttypes, messages, migrations, sessions, staticfiles\n  Apply all migrations: admin, sites\nSynchronizing apps without migrations:\n  Creating tables...\n    Creating table django_content_type\n    Creating table auth_permission\n    Creating table auth_group\n    Creating table auth_user\n    Creating table django_session\n    Creating table migrations_modelwithcustombase\n    Creating table migrations_unmigratedmodel\n    Running deferred SQL...\nRunning migrations:\n  Applying admin.0001_initial... OK\n  Applying admin.0002_logentry_remove_auto_add... OK\n  Applying admin.0003_logentry_add_action_flag_choices... OK\n  Applying sites.0001_initial... OK\n  Applying sites.0002_alter_domain_unique...Cloning test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nCloning test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nCloning test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nCloning test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nCreating test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\n OK\nOperations to perform:\n  Synchronize unmigrated apps: auth, contenttypes, messages, migrations, sessions, staticfiles\n  Apply all migrations: admin, sites\nSynchronizing apps without migrations:\n  Creating tables...\n    Creating table django_content_type\n    Creating table auth_permission\n    Creating table auth_group\n    Creating table auth_user\n    Creating table django_session\n    Creating table migrations_modelwithcustombase\n    Creating table migrations_unmigratedmodel\n    Running deferred SQL...\nRunning migrations:\n  Applying admin.0001_initial... OK\n  Applying admin.0002_logentry_remove_auto_add... OK\n  Applying admin.0003_logentry_add_action_flag_choices... OK\n  Applying sites.0001_initial... OK\n  Applying sites.0002_alter_domain_unique... OK\nCloning test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nCloning test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nCloning test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nCloning test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nSystem check identified no issues (0 silenced).\ntest_reference_field_by_through_fields (migrations.test_operations.FieldOperationTests) ... ok\ntest_references_field_by_from_fields (migrations.test_operations.FieldOperationTests) ... ok\ntest_references_field_by_name (migrations.test_operations.FieldOperationTests) ... ok\ntest_references_field_by_remote_field_model (migrations.test_operations.FieldOperationTests) ... ok\ntest_references_field_by_through (migrations.test_operations.FieldOperationTests) ... ok\ntest_references_field_by_to_fields (migrations.test_operations.FieldOperationTests) ... ok\ntest_references_model (migrations.test_operations.FieldOperationTests) ... ok\ntest_references_model_mixin (migrations.test_operations.TestCreateModel) ... ok\ntest_add_field_ignore_swapped (migrations.test_operations.SwappableOperationTests)\nTests the AddField operation. ... ok\ntest_create_ignore_swapped (migrations.test_operations.SwappableOperationTests)\nThe CreateTable operation ignores swapped models. ... ok\ntest_delete_ignore_swapped (migrations.test_operations.SwappableOperationTests)\nTests the DeleteModel operation ignores swapped models. ... ok\ntest_indexes_ignore_swapped (migrations.test_operations.SwappableOperationTests)\nAdd/RemoveIndex operations ignore swapped models. ... ok\ntest_add_binaryfield (migrations.test_operations.OperationTests)\nTests the AddField operation on TextField/BinaryField. ... ok\ntest_add_charfield (migrations.test_operations.OperationTests)\nTests the AddField operation on TextField. ... ok\ntest_add_constraint (migrations.test_operations.OperationTests) ... ok\ntest_add_constraint_combinable (migrations.test_operations.OperationTests) ... ok\ntest_add_constraint_percent_escaping (migrations.test_operations.OperationTests) ... ok\ntest_add_covering_unique_constraint (migrations.test_operations.OperationTests) ... ok\ntest_add_deferred_unique_constraint (migrations.test_operations.OperationTests) ... ok\ntest_add_field (migrations.test_operations.OperationTests)\nTests the AddField operation. ... ok\ntest_add_field_m2m (migrations.test_operations.OperationTests)\nTests the AddField operation with a ManyToManyField. ... ok\ntest_add_field_preserve_default (migrations.test_operations.OperationTests)\nTests the AddField operation's state alteration ... ok\ntest_add_func_index (migrations.test_operations.OperationTests) ... ok\ntest_add_func_unique_constraint (mi\n</output_head>\n<elided_chars>\n6965 characters elided\n</elided_chars>\n<output_tail>\n.OperationTests)\nTests the RemoveField operation on a foreign key. ... ok\ntest_remove_func_index (migrations.test_operations.OperationTests) ... ok\ntest_remove_func_unique_constraint (migrations.test_operations.OperationTests) ... ok\ntest_remove_index (migrations.test_operations.OperationTests)\nTest the RemoveIndex operation. ... ok\ntest_remove_index_state_forwards (migrations.test_operations.OperationTests) ... ok\ntest_remove_partial_unique_constraint (migrations.test_operations.OperationTests) ... ok\ntest_rename_field (migrations.test_operations.OperationTests)\nTests the RenameField operation. ... ok\ntest_rename_field_case (migrations.test_operations.OperationTests) ... ok\ntest_rename_field_reloads_state_on_fk_target_changes (migrations.test_operations.OperationTests)\nIf RenameField doesn't reload state appropriately, the AlterField ... ok\ntest_rename_field_with_db_column (migrations.test_operations.OperationTests) ... ok\ntest_rename_m2m_model_after_rename_field (migrations.test_operations.OperationTests)\nRenameModel renames a many-to-many column after a RenameField. ... ok\ntest_rename_m2m_target_model (migrations.test_operations.OperationTests) ... ok\ntest_rename_m2m_through_model (migrations.test_operations.OperationTests) ... ok\ntest_rename_missing_field (migrations.test_operations.OperationTests) ... ok\ntest_rename_model (migrations.test_operations.OperationTests)\nTests the RenameModel operation. ... ok\ntest_rename_model_state_forwards (migrations.test_operations.OperationTests)\nRenameModel operations shouldn't trigger the caching of rendered apps ... ok\ntest_rename_model_with_m2m (migrations.test_operations.OperationTests) ... ok\ntest_rename_model_with_self_referential_fk (migrations.test_operations.OperationTests)\nTests the RenameModel operation on model with self referential FK. ... ok\ntest_rename_model_with_self_referential_m2m (migrations.test_operations.OperationTests) ... ok\ntest_rename_model_with_superclass_fk (migrations.test_operations.OperationTests)\nTests the RenameModel operation on a model which has a superclass that ... ok\ntest_rename_referenced_field_state_forward (migrations.test_operations.OperationTests) ... ok\ntest_repoint_field_m2m (migrations.test_operations.OperationTests) ... ok\ntest_run_python (migrations.test_operations.OperationTests)\nTests the RunPython operation ... ok\ntest_run_python_atomic (migrations.test_operations.OperationTests)\nTests the RunPython operation correctly handles the \"atomic\" keyword ... ok\ntest_run_python_noop (migrations.test_operations.OperationTests)\n#24098 - Tests no-op RunPython operations. ... ok\ntest_run_python_related_assignment (migrations.test_operations.OperationTests)\n#24282 - Model changes to a FK reverse side update the model ... ok\ntest_run_sql (migrations.test_operations.OperationTests)\nTests the RunSQL operation. ... ok\ntest_run_sql_add_missing_semicolon_on_collect_sql (migrations.test_operations.OperationTests) ... ok\ntest_run_sql_noop (migrations.test_operations.OperationTests)\n#24098 - Tests no-op RunSQL operations. ... ok\ntest_run_sql_params (migrations.test_operations.OperationTests)\n#23426 - RunSQL should accept parameters. ... ok\ntest_run_sql_params_invalid (migrations.test_operations.OperationTests)\n#23426 - RunSQL should fail when a list of statements with an incorrect ... ok\ntest_separate_database_and_state (migrations.test_operations.OperationTests)\nTests the SeparateDatabaseAndState operation. ... ok\ntest_separate_database_and_state2 (migrations.test_operations.OperationTests)\nA complex SeparateDatabaseAndState operation: Multiple operations both ... ok\ntest_smallfield_autofield_foreignfield_growth (migrations.test_operations.OperationTests)\nA field may be migrated from SmallAutoField to AutoField. ... ok\ntest_smallfield_bigautofield_foreignfield_growth (migrations.test_operations.OperationTests)\nA field may be migrated from SmallAutoField to BigAutoField. ... ok\n\n----------------------------------------------------------------------\nRan 119 tests in 1.701s\n\nOK (skipped=1)\nDestroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nDestroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nDestroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nDestroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nDestroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...\nDestroying test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nDestroying test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nDestroying test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nDestroying test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\nDestroying test database for alias 'other' ('file:memorydb_other?mode=memory&cache=shared')...\n\n</output_tail>",
+      "timestamp": 1765480513.5037904
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ve implemented the change to make `RenameModel` avoid unnecessary schema work when the underlying table name doesn\u2019t actually change (e.g., explicit `db_table`). Now I\u2019ll stage and display the diff for submission.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cd /testbed && git add -A && git diff --cached\n```",
+      "timestamp": 1765480593.1352496,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgQ5lTxnSrEUFbmCFSP7eu3ryi8k",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ve implemented the change to make `RenameModel` avoid unnecessary schema work when the underlying table name doesn\u2019t actually change (e.g., explicit `db_table`). Now I\u2019ll stage and display the diff for submission.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cd /testbed && git add -A && git diff --cached\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480513,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 16146,
+            "completion_tokens": 4079,
+            "total_tokens": 20225,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3994,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 11904
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0654227
+      }
+    },
+    {
+      "role": "user",
+      "content": "diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py\nindex 982816be3a..5e6902971f 100644\n--- a/django/db/migrations/operations/models.py\n+++ b/django/db/migrations/operations/models.py\n@@ -320,31 +320,47 @@ class RenameModel(ModelOperation):\n         new_model = to_state.apps.get_model(app_label, self.new_name)\n         if self.allow_migrate_model(schema_editor.connection.alias, new_model):\n             old_model = from_state.apps.get_model(app_label, self.old_name)\n+            old_db_table = old_model._meta.db_table\n+            new_db_table = new_model._meta.db_table\n+            same_db_table = (\n+                old_db_table == new_db_table or\n+                (\n+                    schema_editor.connection.features.ignores_table_name_case and\n+                    old_db_table.lower() == new_db_table.lower()\n+                )\n+            )\n             # Move the main table\n             schema_editor.alter_db_table(\n                 new_model,\n-                old_model._meta.db_table,\n-                new_model._meta.db_table,\n+                old_db_table,\n+                new_db_table,\n             )\n-            # Alter the fields pointing to us\n-            for related_object in old_model._meta.related_objects:\n-                if related_object.related_model == old_model:\n-                    model = new_model\n-                    related_key = (app_label, self.new_name_lower)\n-                else:\n-                    model = related_object.related_model\n-                    related_key = (\n-                        related_object.related_model._meta.app_label,\n-                        related_object.related_model._meta.model_name,\n+            # Only update constraints on referencing columns when the rename\n+            # results in an actual table rename. If the underlying table name\n+            # doesn't change (e.g. model has an explicit db_table), updating\n+            # the related fields is unnecessary and may trigger backend-specific\n+            # side effects (e.g. FK drop/recreate on PostgreSQL, table rebuilds\n+            # on SQLite).\n+            if not same_db_table:\n+                # Alter the fields pointing to us\n+                for related_object in old_model._meta.related_objects:\n+                    if related_object.related_model == old_model:\n+                        model = new_model\n+                        related_key = (app_label, self.new_name_lower)\n+                    else:\n+                        model = related_object.related_model\n+                        related_key = (\n+                            related_object.related_model._meta.app_label,\n+                            related_object.related_model._meta.model_name,\n+                        )\n+                    to_field = to_state.apps.get_model(\n+                        *related_key\n+                    )._meta.get_field(related_object.field.name)\n+                    schema_editor.alter_field(\n+                        model,\n+                        related_object.field,\n+                        to_field,\n                     )\n-                to_field = to_state.apps.get_model(\n-                    *related_key\n-                )._meta.get_field(related_object.field.name)\n-                schema_editor.alter_field(\n-                    model,\n-                    related_object.field,\n-                    to_field,\n-                )\n             # Rename M2M fields whose name is based on this model's name.\n             fields = zip(old_model._meta.local_many_to_many, new_model._meta.local_many_to_many)\n             for (old_field, new_field) in fields:\n",
+      "timestamp": 1765480623.8677986
+    }
+  ],
+  "trajectory_format": "mini-swe-agent-1",
+  "instance_id": "django__django-14999"
+}

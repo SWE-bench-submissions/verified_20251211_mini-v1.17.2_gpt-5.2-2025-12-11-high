@@ -1,0 +1,76 @@
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index 7d226955d5..9a54c486c0 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -1,4 +1,6 @@
+ import builtins
++import importlib.util
++import sys
+ import collections.abc
+ import datetime
+ import decimal
+@@ -90,13 +92,34 @@ class DeconstructableSerializer(BaseSerializer):
+ 
+     @staticmethod
+     def _serialize_path(path):
+-        module, name = path.rsplit(".", 1)
++        # Determine the module portion of a dotted path.
++        #
++        # Using rsplit('.', 1) breaks for nested classes, e.g.
++        # 'myapp.models.Outer.Inner', where only 'myapp.models' is importable.
++        parts = path.split('.')
++        module = None
++        qualname = None
++        for i in range(len(parts), 0, -1):
++            candidate = '.'.join(parts[:i])
++            spec = None
++            if candidate not in sys.modules:
++                try:
++                    spec = importlib.util.find_spec(candidate)
++                except (ImportError, AttributeError, ModuleNotFoundError):
++                    spec = None
++            if candidate in sys.modules or spec is not None:
++                module = candidate
++                qualname = '.'.join(parts[i:])
++                break
++        if not module or not qualname:
++            module, qualname = path.rsplit('.', 1)
++
+         if module == "django.db.models":
+             imports = {"from django.db import models"}
+-            name = "models.%s" % name
++            name = "models.%s" % qualname
+         else:
+             imports = {"import %s" % module}
+-            name = path
++            name = "%s.%s" % (module, qualname)
+         return name, imports
+ 
+     def serialize(self):
+@@ -143,7 +166,9 @@ class FunctionTypeSerializer(BaseSerializer):
+         if getattr(self.value, "__self__", None) and isinstance(self.value.__self__, type):
+             klass = self.value.__self__
+             module = klass.__module__
+-            return "%s.%s.%s" % (module, klass.__name__, self.value.__name__), {"import %s" % module}
++            qualname = getattr(klass, "__qualname__", klass.__name__)
++            if "<" not in qualname:  # Qualname can include <locals>
++                return "%s.%s.%s" % (module, qualname, self.value.__name__), {"import %s" % module}
+         # Further error checking
+         if self.value.__name__ == '<lambda>':
+             raise ValueError("Cannot serialize function: lambda")
+@@ -268,8 +293,13 @@ class TypeSerializer(BaseSerializer):
+             module = self.value.__module__
+             if module == builtins.__name__:
+                 return self.value.__name__, set()
+-            else:
+-                return "%s.%s" % (module, self.value.__name__), {"import %s" % module}
++            qualname = getattr(self.value, "__qualname__", self.value.__name__)
++            if '<' in qualname:  # Qualname can include <locals>
++                raise ValueError(
++                    "Cannot serialize type %r: it is not importable" % self.value
++                )
++            return "%s.%s" % (module, qualname), {"import %s" % module}
++        raise ValueError("Cannot serialize type %r" % self.value)
+ 
+ 
+ class UUIDSerializer(BaseSerializer):

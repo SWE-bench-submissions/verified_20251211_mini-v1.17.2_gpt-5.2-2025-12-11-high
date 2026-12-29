@@ -1,0 +1,137 @@
+diff --git a/django/contrib/auth/__init__.py b/django/contrib/auth/__init__.py
+index 155330c596..1d9a093856 100644
+--- a/django/contrib/auth/__init__.py
++++ b/django/contrib/auth/__init__.py
+@@ -17,6 +17,53 @@ HASH_SESSION_KEY = "_auth_user_hash"
+ REDIRECT_FIELD_NAME = "next"
+ 
+ 
++def _get_session_auth_hash(user, *, secret=None):
++    """
++    Return the session auth hash for *user*.
++
++    When rotating :setting:`SECRET_KEY`, the hash may need to be generated using
++    a fallback secret. Custom user models may not accept the ``secret`` keyword
++    argument; in that case, fallback hashes can't be calculated.
++    """
++    if secret is None:
++        return user.get_session_auth_hash()
++    try:
++        signature = inspect.signature(user.get_session_auth_hash)
++    except (TypeError, ValueError):
++        # If signature introspection fails, fall back to calling with 'secret'
++        # and handle incompatibility gracefully.
++        try:
++            return user.get_session_auth_hash(secret=secret)
++        except TypeError:
++            return None
++    if "secret" in signature.parameters or any(
++        p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values()
++    ):
++        return user.get_session_auth_hash(secret=secret)
++    return None
++
++
++def _verify_session_auth_hash(session_hash, user, *, current_hash=None):
++    """
++    Verify *session_hash* for *user* against the current SECRET_KEY and any
++    SECRET_KEY_FALLBACKS.
++
++    Return a two-tuple of (verified, new_session_hash). If verified is True and
++    new_session_hash is not None, the caller should update the stored session
++    hash to new_session_hash.
++    """
++    if not session_hash:
++        return False, None
++    current_hash = current_hash or _get_session_auth_hash(user)
++    if constant_time_compare(session_hash, current_hash):
++        return True, None
++    for secret in settings.SECRET_KEY_FALLBACKS:
++        fallback_hash = _get_session_auth_hash(user, secret=secret)
++        if fallback_hash and constant_time_compare(session_hash, fallback_hash):
++            return True, current_hash
++    return False, None
++
++
+ def load_backend(path):
+     return import_string(path)()
+ 
+@@ -104,11 +151,16 @@ def login(request, user, backend=None):
+         session_auth_hash = user.get_session_auth_hash()
+ 
+     if SESSION_KEY in request.session:
+-        if _get_user_session_key(request) != user.pk or (
+-            session_auth_hash
+-            and not constant_time_compare(
+-                request.session.get(HASH_SESSION_KEY, ""), session_auth_hash
++        if session_auth_hash:
++            session_hash_verified, _ = _verify_session_auth_hash(
++                request.session.get(HASH_SESSION_KEY, ""),
++                user,
++                current_hash=session_auth_hash,
+             )
++        else:
++            session_hash_verified = True
++        if _get_user_session_key(request) != user.pk or (
++            session_auth_hash and not session_hash_verified
+         ):
+             # To avoid reusing another user's session, create a new, empty
+             # session if the existing session corresponds to a different
+@@ -199,9 +251,15 @@ def get_user(request):
+             # Verify the session
+             if hasattr(user, "get_session_auth_hash"):
+                 session_hash = request.session.get(HASH_SESSION_KEY)
+-                session_hash_verified = session_hash and constant_time_compare(
+-                    session_hash, user.get_session_auth_hash()
++                session_hash_verified, new_session_hash = _verify_session_auth_hash(
++                    session_hash, user
+                 )
++                if (
++                    session_hash_verified
++                    and new_session_hash
++                    and new_session_hash != session_hash
++                ):
++                    request.session[HASH_SESSION_KEY] = new_session_hash
+                 if not session_hash_verified:
+                     request.session.flush()
+                     user = None
+diff --git a/django/contrib/auth/base_user.py b/django/contrib/auth/base_user.py
+index 5ee30bf59c..04bb561e54 100644
+--- a/django/contrib/auth/base_user.py
++++ b/django/contrib/auth/base_user.py
+@@ -131,14 +131,19 @@ class AbstractBaseUser(models.Model):
+         """
+         return is_password_usable(self.password)
+ 
+-    def get_session_auth_hash(self):
++    def get_session_auth_hash(self, secret=None):
+         """
+         Return an HMAC of the password field.
++
++        The optional ``secret`` argument can be used to generate hashes
++        against alternative secrets (e.g. when rotating
++        :setting:`SECRET_KEY`).
+         """
+         key_salt = "django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash"
+         return salted_hmac(
+             key_salt,
+             self.password,
++            secret=secret,
+             algorithm="sha256",
+         ).hexdigest()
+ 
+diff --git a/docs/ref/settings.txt b/docs/ref/settings.txt
+index 41387886c0..e77ca0f945 100644
+--- a/docs/ref/settings.txt
++++ b/docs/ref/settings.txt
+@@ -2272,6 +2272,10 @@ The secret key is used for:
+   any other session backend than ``django.contrib.sessions.backends.cache``,
+   or are using the default
+   :meth:`~django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash()`.
++
++  If you override ``get_session_auth_hash()``, accept a ``secret`` keyword
++  argument to support :setting:`SECRET_KEY` rotation with
++  :setting:`SECRET_KEY_FALLBACKS`.
+ * All :doc:`messages </ref/contrib/messages>` if you are using
+   :class:`~django.contrib.messages.storage.cookie.CookieStorage` or
+   :class:`~django.contrib.messages.storage.fallback.FallbackStorage`.

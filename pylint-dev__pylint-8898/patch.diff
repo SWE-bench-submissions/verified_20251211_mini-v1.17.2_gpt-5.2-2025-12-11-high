@@ -1,0 +1,94 @@
+diff --git a/pylint/config/argument.py b/pylint/config/argument.py
+index 30a5fd175..3f30b16a8 100644
+--- a/pylint/config/argument.py
++++ b/pylint/config/argument.py
+@@ -111,10 +111,79 @@ def _regex_transformer(value: str) -> Pattern[str]:
+         raise argparse.ArgumentTypeError(msg) from e
+ 
+ 
++def _splitstrip_regexp_csv(value: str) -> list[str]:
++    """Split a comma-separated list of regular expression patterns.
++
++    This differs from generic CSV splitting because regular expressions can
++    contain commas as part of their syntax (e.g. quantifiers like ``{1,3}``).
++    We therefore only split on commas that are:
++      * not escaped (``\,``), and
++      * not inside a character class (``[...]``), and
++      * not inside quantifier braces (``{...}``).
++
++    This keeps backward compatibility for multi-pattern settings like
++    ``foo,bar`` while allowing patterns such as ``(foo{1,3})``.
++    """
++    patterns: list[str] = []
++    buf: list[str] = []
++    escaped = False
++    in_char_class = False
++    brace_depth = 0
++
++    for ch in value:
++        if escaped:
++            buf.append(ch)
++            escaped = False
++            continue
++
++        if ch == "\\":
++            buf.append(ch)
++            escaped = True
++            continue
++
++        if in_char_class:
++            buf.append(ch)
++            if ch == "]":
++                in_char_class = False
++            continue
++
++        if ch == "[":
++            buf.append(ch)
++            in_char_class = True
++            continue
++
++        if brace_depth:
++            buf.append(ch)
++            if ch == "{":
++                brace_depth += 1
++            elif ch == "}":
++                brace_depth -= 1
++            continue
++
++        if ch == "{":
++            buf.append(ch)
++            brace_depth = 1
++            continue
++
++        if ch == ",":
++            item = "".join(buf).strip()
++            if item:
++                patterns.append(item)
++            buf = []
++            continue
++
++        buf.append(ch)
++
++    item = "".join(buf).strip()
++    if item:
++        patterns.append(item)
++    return patterns
++
++
+ def _regexp_csv_transfomer(value: str) -> Sequence[Pattern[str]]:
+     """Transforms a comma separated list of regular expressions."""
+     patterns: list[Pattern[str]] = []
+-    for pattern in _csv_transformer(value):
++    for pattern in _splitstrip_regexp_csv(value):
+         patterns.append(_regex_transformer(pattern))
+     return patterns
+ 
+@@ -122,7 +191,7 @@ def _regexp_csv_transfomer(value: str) -> Sequence[Pattern[str]]:
+ def _regexp_paths_csv_transfomer(value: str) -> Sequence[Pattern[str]]:
+     """Transforms a comma separated list of regular expressions paths."""
+     patterns: list[Pattern[str]] = []
+-    for pattern in _csv_transformer(value):
++    for pattern in _splitstrip_regexp_csv(value):
+         patterns.append(
+             re.compile(
+                 str(pathlib.PureWindowsPath(pattern)).replace("\\", "\\\\")

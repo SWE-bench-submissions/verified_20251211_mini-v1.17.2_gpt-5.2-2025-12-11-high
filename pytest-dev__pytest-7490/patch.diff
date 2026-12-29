@@ -1,0 +1,57 @@
+diff --git a/src/_pytest/skipping.py b/src/_pytest/skipping.py
+index 335e10996..a882ed619 100644
+--- a/src/_pytest/skipping.py
++++ b/src/_pytest/skipping.py
+@@ -226,9 +226,21 @@ def evaluate_xfail_marks(item: Item) -> Optional[Xfail]:
+ skipped_by_mark_key = StoreKey[bool]()
+ # Saves the xfail mark evaluation. Can be refreshed during call if None.
+ xfailed_key = StoreKey[Optional[Xfail]]()
++# Tracks how many xfail markers were present when we last evaluated xfail marks.
++# Used to detect dynamically added xfail markers during setup/call/teardown.
++xfail_markers_count_key = StoreKey[int]()
+ unexpectedsuccess_key = StoreKey[str]()
+ 
+ 
++def _count_xfail_markers(item: Item) -> int:
++    """Return the number of xfail markers currently attached to *item*.
++
++    This is used to detect xfail markers added dynamically during a test run,
++    so we can re-evaluate xfail handling for the test report.
++    """
++    return sum(1 for _ in item.iter_markers(name='xfail'))
++
++
+ @hookimpl(tryfirst=True)
+ def pytest_runtest_setup(item: Item) -> None:
+     item._store[skipped_by_mark_key] = False
+@@ -240,6 +252,7 @@ def pytest_runtest_setup(item: Item) -> None:
+ 
+     if not item.config.option.runxfail:
+         item._store[xfailed_key] = xfailed = evaluate_xfail_marks(item)
++        item._store[xfail_markers_count_key] = _count_xfail_markers(item)
+         if xfailed and not xfailed.run:
+             xfail("[NOTRUN] " + xfailed.reason)
+ 
+@@ -254,6 +267,9 @@ def pytest_runtest_call(item: Item) -> Generator[None, None, None]:
+         if xfailed and not xfailed.run:
+             xfail("[NOTRUN] " + xfailed.reason)
+ 
++    if not item.config.option.runxfail:
++        item._store[xfail_markers_count_key] = _count_xfail_markers(item)
++
+     yield
+ 
+ 
+@@ -262,6 +278,12 @@ def pytest_runtest_makereport(item: Item, call: CallInfo[None]):
+     outcome = yield
+     rep = outcome.get_result()
+     xfailed = item._store.get(xfailed_key, None)
++    if not item.config.option.runxfail:
++        previous_xfail_markers_count = item._store.get(xfail_markers_count_key, -1)
++        current_xfail_markers_count = _count_xfail_markers(item)
++        if current_xfail_markers_count != previous_xfail_markers_count:
++            item._store[xfail_markers_count_key] = current_xfail_markers_count
++            item._store[xfailed_key] = xfailed = evaluate_xfail_marks(item)
+     # unittest special case, see setting of unexpectedsuccess_key
+     if unexpectedsuccess_key in item._store and rep.when == "call":
+         reason = item._store[unexpectedsuccess_key]

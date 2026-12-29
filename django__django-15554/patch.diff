@@ -1,0 +1,57 @@
+diff --git a/django/db/models/sql/datastructures.py b/django/db/models/sql/datastructures.py
+index 1edf040e82..54b3a09b89 100644
+--- a/django/db/models/sql/datastructures.py
++++ b/django/db/models/sql/datastructures.py
+@@ -162,8 +162,27 @@ class Join:
+         return hash(self.identity)
+ 
+     def equals(self, other):
+-        # Ignore filtered_relation in equality check.
+-        return self.identity[:-1] == other.identity[:-1]
++        """
++        Determine if this join can be reused for another join request.
++
++        FilteredRelation joins require special handling:
++
++        * When building a FilteredRelation's ON-clause condition, lookups are
++          expressed using the underlying relation name (e.g. "author__name")
++          rather than the filtered relation alias. In that case, the incoming
++          join request has no filtered_relation and must be allowed to reuse
++          the already-created filtered join.
++
++        * When the incoming join request is itself filtered (i.e. it has a
++          FilteredRelation), joins must only be reused if the FilteredRelation
++          matches. Otherwise, distinct FilteredRelation aliases/conditions would
++          collapse into a single SQL JOIN.
++        """
++        if other.filtered_relation is None:
++            # Allow lookups used to build the filtered relation condition to
++            # reuse the filtered join.
++            return self.identity[:-1] == other.identity[:-1]
++        return self.identity == other.identity
+ 
+     def demote(self):
+         new = self.relabeled_clone({})
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 54f3258eac..269c0a8635 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -805,7 +805,17 @@ class Query(BaseExpression):
+ 
+         # Create a new alias for this table.
+         if alias_list:
+-            alias = "%s%d" % (self.alias_prefix, len(self.alias_map) + 1)
++            # If a filtered relation provides an explicit alias, preserve it to
++            # keep the mapping between the user-facing filtered relation alias
++            # and the SQL table alias stable across multiple joins to the same
++            # table.
++            if (
++                filtered_relation is not None
++                and filtered_relation.alias not in self.alias_map
++            ):
++                alias = filtered_relation.alias
++            else:
++                alias = "%s%d" % (self.alias_prefix, len(self.alias_map) + 1)
+             alias_list.append(alias)
+         else:
+             # The first occurrence of a table uses the table name directly.

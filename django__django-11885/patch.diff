@@ -1,0 +1,117 @@
+diff --git a/django/db/models/deletion.py b/django/db/models/deletion.py
+index ae82d26340..e3aceb8e46 100644
+--- a/django/db/models/deletion.py
++++ b/django/db/models/deletion.py
+@@ -280,6 +280,103 @@ class Collector:
+                 return
+         self.data = {model: self.data[model] for model in sorted_models}
+ 
++    def _combine_fast_deletes(self):
++        """
++        Combine consecutive "fast delete" querysets for the same model using OR.
++
++        This reduces database round trips for patterns like multiple reverse
++        relations to the same model (e.g. two FKs or symmetrical M2M through
++        tables). To preserve deletion ordering, only consecutive querysets are
++        combined.
++
++        If the backend has a parameter limit (e.g. SQLite), cap the combined
++        query to stay within that limit.
++        """
++        if len(self.fast_deletes) < 2:
++            return self.fast_deletes
++
++        max_params = connections[self.using].features.max_query_params
++
++        def param_count(qs):
++            # Compilation is safe here (no DB access) and provides an accurate
++            # parameter count for backends with a limit.
++            try:
++                _, params = qs.query.get_compiler(using=self.using).as_sql()
++            except Exception:
++                # Be conservative if compilation fails for any reason.
++                return None
++            return len(params)
++
++        combined = []
++        current_qs = None
++        current_model = None
++        # If max_params is set and we cannot determine parameter counts for a
++        # queryset, treat its size as "unknown" and avoid merging it.
++        current_params = 0
++        current_params_unknown = False
++
++        for qs in self.fast_deletes:
++            # Only QuerySets can be OR-combined; Collector only appends queryset-
++            # like objects to fast_deletes, but keep this defensive.
++            qs_model = getattr(qs, "model", None)
++            if current_qs is None:
++                current_qs = qs
++                current_model = qs_model
++                pc = param_count(qs)
++                if max_params and pc is None:
++                    current_params_unknown = True
++                else:
++                    current_params = pc if pc is not None else 0
++                continue
++
++            can_merge = (
++                qs_model is not None and
++                qs_model is current_model and
++                getattr(current_qs, "query", None) is not None and
++                getattr(qs, "query", None) is not None and
++                current_qs.query.can_filter() and
++                qs.query.can_filter() and
++                current_qs.query.distinct == qs.query.distinct and
++                current_qs.query.distinct_fields == qs.query.distinct_fields
++            )
++
++            if can_merge:
++                pc = param_count(qs)
++                if max_params and (current_params_unknown or pc is None):
++                    # A backend with parameter limits needs reliable counts to
++                    # cap query size; don't merge if we can't estimate.
++                    combined.append(current_qs)
++                    current_qs = qs
++                    current_model = qs_model
++                    current_params_unknown = True
++                    current_params = 0
++                elif max_params and (current_params + pc) > max_params:
++                    combined.append(current_qs)
++                    current_qs = qs
++                    current_model = qs_model
++                    current_params_unknown = False
++                    current_params = pc
++                else:
++                    current_qs = current_qs | qs
++                    if max_params and pc is None:
++                        current_params_unknown = True
++                    elif pc is not None:
++                        current_params += pc
++            else:
++                combined.append(current_qs)
++                current_qs = qs
++                current_model = qs_model
++                pc = param_count(qs)
++                if max_params and pc is None:
++                    current_params_unknown = True
++                else:
++                    current_params = pc if pc is not None else 0
++
++        if current_qs is not None:
++            combined.append(current_qs)
++
++        return combined
++
+     def delete(self):
+         # sort instance collections
+         for model, instances in self.data.items():
+@@ -310,7 +407,7 @@ class Collector:
+                     )
+ 
+             # fast deletes
+-            for qs in self.fast_deletes:
++            for qs in self._combine_fast_deletes():
+                 count = qs._raw_delete(using=self.using)
+                 deleted_counter[qs.model._meta.label] += count
+ 

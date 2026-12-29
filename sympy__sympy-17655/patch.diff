@@ -1,0 +1,78 @@
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 7c978c47be..937bb4c282 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -105,6 +105,10 @@ class Point(GeometryEntity):
+ 
+     is_Point = True
+ 
++    # Ensure that scalar*Point dispatches to Point.__rmul__ via
++    # SymPy's _op_priority mechanism (see sympy.core.decorators.call_highest_priority).
++    _op_priority = 11.0
++
+     def __new__(cls, *args, **kwargs):
+         evaluate = kwargs.get('evaluate', global_evaluate[0])
+         on_morph = kwargs.get('on_morph', 'ignore')
+@@ -221,6 +225,27 @@ def __add__(self, other):
+         coords = [simplify(a + b) for a, b in zip(s, o)]
+         return Point(coords, evaluate=False)
+ 
++    def __radd__(self, other):
++        """Right addition.
++
++        With ``Point._op_priority`` set above ``Expr``, SymPy's
++        ``Expr.__add__`` will dispatch to this method for ``Expr + Point``.
++        We avoid the recursion that would result from delegating back to
++        ``other.__add__`` by handling the operation directly.
++        """
++        return self.__add__(other)
++
++    def __rsub__(self, other):
++        """Right subtraction.
++
++        See ``__radd__`` for rationale.
++        """
++        try:
++            o = Point(other, evaluate=False)
++        except TypeError:
++            raise GeometryError("Don't know how to subtract a Point from {}".format(other))
++        return o.__sub__(self)
++
+     def __contains__(self, item):
+         return item in self.args
+ 
+@@ -230,6 +255,19 @@ def __div__(self, divisor):
+         coords = [simplify(x/divisor) for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    def __rtruediv__(self, other):
++        """Right division.
++
++        Scalar/Point division has no standard geometric meaning. This
++        method exists mainly to avoid infinite recursion when
++        ``Point._op_priority`` causes SymPy's ``Expr.__truediv__`` to
++        dispatch to us.
++        """
++        raise GeometryError("Don't know how to divide {} by a Point object".format(other))
++
++    # Python 2 compatibility / SymPy internal uses
++    __rdiv__ = __rtruediv__
++
+     def __eq__(self, other):
+         if not isinstance(other, Point) or len(self.args) != len(other.args):
+             return False
+@@ -278,6 +316,14 @@ def __mul__(self, factor):
+         coords = [simplify(x*factor) for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    def __rmul__(self, factor):
++        """Multiply point's coordinates by a factor from the left."""
++        factor = sympify(factor)
++        # Prevent accidental creation of Points with matrix-valued coordinates.
++        if getattr(factor, 'is_Matrix', False):
++            raise TypeError('Matrix scaling of a Point is not supported; use transform()')
++        return self.__mul__(factor)
++
+     def __neg__(self):
+         """Negate the point."""
+         coords = [-x for x in self.args]

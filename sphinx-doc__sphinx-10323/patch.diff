@@ -1,0 +1,82 @@
+diff --git a/sphinx/directives/code.py b/sphinx/directives/code.py
+index dc44ed314..a27ce54fc 100644
+--- a/sphinx/directives/code.py
++++ b/sphinx/directives/code.py
+@@ -1,7 +1,8 @@
+ import sys
++import re
+ import textwrap
+ from difflib import unified_diff
+-from typing import TYPE_CHECKING, Any, Dict, List, Tuple
++from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+ 
+ from docutils import nodes
+ from docutils.nodes import Element, Node
+@@ -65,6 +66,26 @@ def dedent_lines(lines: List[str], dedent: int, location: Tuple[str, int] = None
+     return new_lines
+ 
+ 
++
++def _get_raw_directive_option(block_text: str, option: str) -> Optional[str]:
++    """Return the raw option value from a directive block.
++
++    Docutils strips leading whitespace from option values. For :prepend: and
++    :append: this makes it impossible to add indented lines. This function
++    recovers the raw value from the directive's original text and drops only
++    one delimiter space (if present), preserving any additional indentation.
++    """
++    pattern = re.compile(r'^\s*:%s:(.*)$' % re.escape(option), re.IGNORECASE)
++    for line in block_text.splitlines():
++        m = pattern.match(line)
++        if m:
++            value = m.group(1)
++            if value.startswith(' '):
++                value = value[1:]
++            return value
++    return None
++
++
+ def container_wrapper(directive: SphinxDirective, literal_node: Node, caption: str) -> nodes.container:  # NOQA
+     container_node = nodes.container('', literal_block=True,
+                                      classes=['literal-block-wrapper'])
+@@ -224,9 +245,9 @@ class LiteralIncludeReader:
+                        self.start_filter,
+                        self.end_filter,
+                        self.lines_filter,
++                       self.dedent_filter,
+                        self.prepend_filter,
+-                       self.append_filter,
+-                       self.dedent_filter]
++                       self.append_filter]
+             lines = self.read_file(self.filename, location=location)
+             for func in filters:
+                 lines = func(lines, location=location)
+@@ -401,6 +422,15 @@ class LiteralInclude(SphinxDirective):
+         if not document.settings.file_insertion_enabled:
+             return [document.reporter.warning('File insertion disabled',
+                                               line=self.lineno)]
++        # Preserve leading whitespace for :prepend: and :append: options.
++        # Docutils strips it during option parsing, so recover the raw values
++        # from the original directive text.
++        for optname in ('prepend', 'append'):
++            if optname in self.options:
++                raw_value = _get_raw_directive_option(self.block_text, optname)
++                if raw_value is not None:
++                    self.options[optname] = raw_value
++
+         # convert options['diff'] to absolute path
+         if 'diff' in self.options:
+             _, path = self.env.relfn2path(self.options['diff'])
+diff --git a/tox.ini b/tox.ini
+index f0afd779b..30ca90275 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -28,7 +28,7 @@ setenv =
+     PYTHONWARNINGS = all
+     PYTEST_ADDOPTS = {env:PYTEST_ADDOPTS:} --color yes
+ commands=
+-    python -X dev -m pytest --durations 25 {posargs}
++    python -X dev -m pytest -rA --durations 25 {posargs}
+ 
+ [testenv:du-latest]
+ commands =

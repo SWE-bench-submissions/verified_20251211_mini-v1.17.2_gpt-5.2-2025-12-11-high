@@ -1,0 +1,1421 @@
+{
+  "info": {
+    "exit_status": "Submitted",
+    "submission": "diff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py\nindex 66f3396a6b..1d7b677b47 100644\n--- a/django/contrib/admin/options.py\n+++ b/django/contrib/admin/options.py\n@@ -1031,18 +1031,40 @@ class ModelAdmin(BaseModelAdmin):\n         if search_fields and search_term:\n             orm_lookups = [construct_search(str(search_field))\n                            for search_field in search_fields]\n+            bits = []\n             for bit in smart_split(search_term):\n                 if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                     bit = unescape_string_literal(bit)\n-                or_queries = models.Q(\n-                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n-                    _connector=models.Q.OR,\n-                )\n-                queryset = queryset.filter(or_queries)\n+                bits.append(bit)\n+\n             may_have_duplicates |= any(\n                 lookup_spawns_duplicates(self.opts, search_spec)\n                 for search_spec in orm_lookups\n             )\n+\n+            # Avoid generating a JOIN per search term for multi-valued relations\n+            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n+            if may_have_duplicates and len(bits) > 1:\n+                base_queryset = queryset\n+                for bit in bits:\n+                    or_queries = models.Q(\n+                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n+                        _connector=models.Q.OR,\n+                    )\n+                    inner_qs = (\n+                        base_queryset.filter(or_queries)\n+                        .order_by()\n+                        .values_list('pk', flat=True)\n+                    )\n+                    queryset = queryset.filter(pk__in=inner_qs)\n+                may_have_duplicates = False\n+            else:\n+                for bit in bits:\n+                    or_queries = models.Q(\n+                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n+                        _connector=models.Q.OR,\n+                    )\n+                    queryset = queryset.filter(or_queries)\n         return queryset, may_have_duplicates\n \n     def get_preserved_filters(self, request):\n",
+    "model_stats": {
+      "instance_cost": 0.7420647499999999,
+      "api_calls": 26
+    },
+    "mini_version": "1.17.2",
+    "config": {
+      "agent": {
+        "system_template": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.\n",
+        "instance_template": "<pr_description>\nConsider the following PR description:\n{{task}}\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>\n",
+        "timeout_template": "The last command <command>{{action['action']}}</command> timed out and has been killed.\nThe output of the command was:\n <output>\n{{output}}\n</output>\nPlease try another command and make sure to avoid those requiring interactive input.",
+        "format_error_template": "Please always provide EXACTLY ONE action in triple backticks, found {{actions|length}} actions.\n\nPlease format your action in triple backticks as shown in <response_example>.\n\n<response_example>\nHere are some thoughts about why you want to perform the action.\n\n```bash\n<action>\n```\n</response_example>\n\nIf you have completed your assignment, please consult the first message about how to\nsubmit your solution (you will not be able to continue working on this task after that).\n",
+        "action_observation_template": "<returncode>{{output.returncode}}</returncode>\n{% if output.output | length < 10000 -%}\n<output>\n{{ output.output -}}\n</output>\n{%- else -%}\n<warning>\nThe output of your last command was too long.\nPlease try a different command that produces less output.\nIf you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.\nIf you're using grep or find and it produced too much output, you can use a more selective search pattern.\nIf you really need to see something from the full command's output, you can redirect output to a file and then search in that file.\n</warning>\n{%- set elided_chars = output.output | length - 10000 -%}\n<output_head>\n{{ output.output[:5000] }}\n</output_head>\n<elided_chars>\n{{ elided_chars }} characters elided\n</elided_chars>\n<output_tail>\n{{ output.output[-5000:] }}\n</output_tail>\n{%- endif -%}\n",
+        "action_regex": "```bash\\s*\\n(.*?)\\n```",
+        "step_limit": 250,
+        "cost_limit": 3.0
+      },
+      "model": {
+        "model_name": "@openai/gpt-5.2-2025-12-11",
+        "model_kwargs": {
+          "reasoning_effort": "high"
+        },
+        "litellm_model_registry": "/home/klieret/litellm_model_registry.json",
+        "litellm_model_name_override": "",
+        "set_cache_control": null,
+        "cost_tracking": "default"
+      },
+      "environment": {
+        "image": "docker.io/swebench/sweb.eval.x86_64.django_1776_django-15022:latest",
+        "cwd": "/testbed",
+        "env": {
+          "PAGER": "cat",
+          "MANPAGER": "cat",
+          "LESS": "-R",
+          "PIP_PROGRESS_BAR": "off",
+          "TQDM_DISABLE": "1"
+        },
+        "forward_env": [],
+        "timeout": 60,
+        "executable": "docker",
+        "run_args": [
+          "--rm"
+        ],
+        "container_timeout": "2h",
+        "pull_timeout": 120
+      },
+      "agent_type": "minisweagent.run.extra.swebench.ProgressTrackingAgent",
+      "model_type": "minisweagent.models.portkey_model.PortkeyModel",
+      "environment_type": "minisweagent.environments.docker.DockerEnvironment"
+    }
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.",
+      "timestamp": 1765480579.2426934
+    },
+    {
+      "role": "user",
+      "content": "<pr_description>\nConsider the following PR description:\nUnnecessary joins in admin changelist query\nDescription\n\t\nDjango 1.2.5\nModels:\nclass Client(models.Model):\n\tname = models.CharField(_('name'), max_length=256)\n\tname2 = models.CharField(_('unofficial or obsolete name'), max_length=256, blank=True, null=True)\n\tcontact_person = models.CharField(_('contact person'), max_length=256, blank=True, null=True)\n\t...\nclass ClientOffice(models.Model):\n\tname = models.CharField(_('name'), max_length=256)\n\tname2 = models.CharField(_('unofficial or obsolete name'), max_length=256, blank=True, null=True)\n\t...\n\tclient = models.ForeignKey(Client, verbose_name=_('client'))\n\t...\nand admin options like these:\nclass ClientAdmin(admin.ModelAdmin):\n\tsearch_fields = ('name', 'name2', 'contact_person', 'clientoffice__name', 'clientoffice__name2')\n\t...\nNumbers:\n>>> Client.objects.count()\n10907\n>>> ClientOffice.objects.count()\n16952\nNow, if we try searching for clients in admin by a search query containig several words (>3), got django/admin stalled.\nThe problem is going to be that each word in the search query leads to additional JOIN in final SQL query beacause of qs = qs.filter(...) pattern. The attached patch is for Django 1.2.5, but adopting for the current SVN trunk is trivial.\n\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in /testbed (this is the working directory for all your subsequent commands)\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>",
+      "timestamp": 1765480579.243435
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to locate the Django admin code responsible for building the search queryset (likely `ModelAdmin.get_search_results`) to see how it currently chains `.filter()` per search term, causing repeated JOINs. First step is to find that function in the codebase.\n\n```bash\ncd /testbed && rg -n \"def get_search_results|search_fields\" django/contrib/admin -S\n```",
+      "timestamp": 1765480587.1622639,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgR9b0rCkWUaB1RdPmLkFwfPcQ0Y",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to locate the Django admin code responsible for building the search queryset (likely `ModelAdmin.get_search_results`) to see how it currently chains `.filter()` per search term, causing repeated JOINs. First step is to find that function in the codebase.\n\n```bash\ncd /testbed && rg -n \"def get_search_results|search_fields\" django/contrib/admin -S\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480579,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 1485,
+            "completion_tokens": 422,
+            "total_tokens": 1907,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 328,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.007190749999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>127</returncode>\n<output>\nbash: line 1: rg: command not found\n</output>",
+      "timestamp": 1765480587.6304104
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: `rg` isn\u2019t available, so I\u2019ll use `grep -R` to find where `get_search_results` is implemented inside `django/contrib/admin`, since that\u2019s the likely location of the repeated `.filter()` calls that create unnecessary JOINs.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def get_search_results\" django/contrib/admin\n```",
+      "timestamp": 1765480589.3181672,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgRH29Pu2maRdcTNxAzRj5LMWRGX",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: `rg` isn\u2019t available, so I\u2019ll use `grep -R` to find where `get_search_results` is implemented inside `django/contrib/admin`, since that\u2019s the likely location of the repeated `.filter()` calls that create unnecessary JOINs.\n\n```bash\ncd /testbed && grep -RIn --line-number \"def get_search_results\" django/contrib/admin\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480587,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 1607,
+            "completion_tokens": 108,
+            "total_tokens": 1715,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 16,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00303625
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndjango/contrib/admin/options.py:994:    def get_search_results(self, request, queryset, search_term):\n</output>",
+      "timestamp": 1765480595.4463644
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now that I\u2019ve found `get_search_results`, I should inspect its implementation around that line to see how it builds the queryset and where JOINs might be introduced per term. I\u2019ll print a chunk of the file around that function.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '940,1100p'\n```",
+      "timestamp": 1765480597.0724974,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgRP5ZHw6A6wNBcdVIilHkyvuGn5",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: Now that I\u2019ve found `get_search_results`, I should inspect its implementation around that line to see how it builds the queryset and where JOINs might be introduced per term. I\u2019ll print a chunk of the file around that function.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '940,1100p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480595,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 1738,
+            "completion_tokens": 83,
+            "total_tokens": 1821,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0042035
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   940\t        # conventions are the same for functions and methods.\n   941\t        elif hasattr(self.__class__, action):\n   942\t            func = getattr(self.__class__, action)\n   943\t\n   944\t        # Finally, look for a named method on the admin site\n   945\t        else:\n   946\t            try:\n   947\t                func = self.admin_site.get_action(action)\n   948\t            except KeyError:\n   949\t                return None\n   950\t\n   951\t        description = self._get_action_description(func, action)\n   952\t        return func, action, description\n   953\t\n   954\t    def get_list_display(self, request):\n   955\t        \"\"\"\n   956\t        Return a sequence containing the fields to be displayed on the\n   957\t        changelist.\n   958\t        \"\"\"\n   959\t        return self.list_display\n   960\t\n   961\t    def get_list_display_links(self, request, list_display):\n   962\t        \"\"\"\n   963\t        Return a sequence containing the fields to be displayed as links\n   964\t        on the changelist. The list_display parameter is the list of fields\n   965\t        returned by get_list_display().\n   966\t        \"\"\"\n   967\t        if self.list_display_links or self.list_display_links is None or not list_display:\n   968\t            return self.list_display_links\n   969\t        else:\n   970\t            # Use only the first item in list_display as link\n   971\t            return list(list_display)[:1]\n   972\t\n   973\t    def get_list_filter(self, request):\n   974\t        \"\"\"\n   975\t        Return a sequence containing the fields to be displayed as filters in\n   976\t        the right sidebar of the changelist page.\n   977\t        \"\"\"\n   978\t        return self.list_filter\n   979\t\n   980\t    def get_list_select_related(self, request):\n   981\t        \"\"\"\n   982\t        Return a list of fields to add to the select_related() part of the\n   983\t        changelist items query.\n   984\t        \"\"\"\n   985\t        return self.list_select_related\n   986\t\n   987\t    def get_search_fields(self, request):\n   988\t        \"\"\"\n   989\t        Return a sequence containing the fields to be searched whenever\n   990\t        somebody submits a search query.\n   991\t        \"\"\"\n   992\t        return self.search_fields\n   993\t\n   994\t    def get_search_results(self, request, queryset, search_term):\n   995\t        \"\"\"\n   996\t        Return a tuple containing a queryset to implement the search\n   997\t        and a boolean indicating if the results may contain duplicates.\n   998\t        \"\"\"\n   999\t        # Apply keyword searches.\n  1000\t        def construct_search(field_name):\n  1001\t            if field_name.startswith('^'):\n  1002\t                return \"%s__istartswith\" % field_name[1:]\n  1003\t            elif field_name.startswith('='):\n  1004\t                return \"%s__iexact\" % field_name[1:]\n  1005\t            elif field_name.startswith('@'):\n  1006\t                return \"%s__search\" % field_name[1:]\n  1007\t            # Use field_name if it includes a lookup.\n  1008\t            opts = queryset.model._meta\n  1009\t            lookup_fields = field_name.split(LOOKUP_SEP)\n  1010\t            # Go through the fields, following all relations.\n  1011\t            prev_field = None\n  1012\t            for path_part in lookup_fields:\n  1013\t                if path_part == 'pk':\n  1014\t                    path_part = opts.pk.name\n  1015\t                try:\n  1016\t                    field = opts.get_field(path_part)\n  1017\t                except FieldDoesNotExist:\n  1018\t                    # Use valid query lookups.\n  1019\t                    if prev_field and prev_field.get_lookup(path_part):\n  1020\t                        return field_name\n  1021\t                else:\n  1022\t                    prev_field = field\n  1023\t                    if hasattr(field, 'path_infos'):\n  1024\t                        # Update opts to follow the relation.\n  1025\t                        opts = field.path_infos[-1].to_opts\n  1026\t            # Otherwise, use the field with icontains.\n  1027\t            return \"%s__icontains\" % field_name\n  1028\t\n  1029\t        may_have_duplicates = False\n  1030\t        search_fields = self.get_search_fields(request)\n  1031\t        if search_fields and search_term:\n  1032\t            orm_lookups = [construct_search(str(search_field))\n  1033\t                           for search_field in search_fields]\n  1034\t            for bit in smart_split(search_term):\n  1035\t                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n  1036\t                    bit = unescape_string_literal(bit)\n  1037\t                or_queries = models.Q(\n  1038\t                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1039\t                    _connector=models.Q.OR,\n  1040\t                )\n  1041\t                queryset = queryset.filter(or_queries)\n  1042\t            may_have_duplicates |= any(\n  1043\t                lookup_spawns_duplicates(self.opts, search_spec)\n  1044\t                for search_spec in orm_lookups\n  1045\t            )\n  1046\t        return queryset, may_have_duplicates\n  1047\t\n  1048\t    def get_preserved_filters(self, request):\n  1049\t        \"\"\"\n  1050\t        Return the preserved filters querystring.\n  1051\t        \"\"\"\n  1052\t        match = request.resolver_match\n  1053\t        if self.preserve_filters and match:\n  1054\t            opts = self.model._meta\n  1055\t            current_url = '%s:%s' % (match.app_name, match.url_name)\n  1056\t            changelist_url = 'admin:%s_%s_changelist' % (opts.app_label, opts.model_name)\n  1057\t            if current_url == changelist_url:\n  1058\t                preserved_filters = request.GET.urlencode()\n  1059\t            else:\n  1060\t                preserved_filters = request.GET.get('_changelist_filters')\n  1061\t\n  1062\t            if preserved_filters:\n  1063\t                return urlencode({'_changelist_filters': preserved_filters})\n  1064\t        return ''\n  1065\t\n  1066\t    def construct_change_message(self, request, form, formsets, add=False):\n  1067\t        \"\"\"\n  1068\t        Construct a JSON structure describing changes from a changed object.\n  1069\t        \"\"\"\n  1070\t        return construct_change_message(form, formsets, add)\n  1071\t\n  1072\t    def message_user(self, request, message, level=messages.INFO, extra_tags='',\n  1073\t                     fail_silently=False):\n  1074\t        \"\"\"\n  1075\t        Send a message to the user. The default implementation\n  1076\t        posts a message using the django.contrib.messages backend.\n  1077\t\n  1078\t        Exposes almost the same API as messages.add_message(), but accepts the\n  1079\t        positional arguments in a different order to maintain backwards\n  1080\t        compatibility. For convenience, it accepts the `level` argument as\n  1081\t        a string rather than the usual level number.\n  1082\t        \"\"\"\n  1083\t        if not isinstance(level, int):\n  1084\t            # attempt to get the level if passed a string\n  1085\t            try:\n  1086\t                level = getattr(messages.constants, level.upper())\n  1087\t            except AttributeError:\n  1088\t                levels = messages.constants.DEFAULT_TAGS.values()\n  1089\t                levels_repr = ', '.join('`%s`' % level for level in levels)\n  1090\t                raise ValueError(\n  1091\t                    'Bad message level string: `%s`. Possible values are: %s'\n  1092\t                    % (level, levels_repr)\n  1093\t                )\n  1094\t\n  1095\t        messages.add_message(request, level, message, extra_tags=extra_tags, fail_silently=fail_silently)\n  1096\t\n  1097\t    def save_form(self, request, form, change):\n  1098\t        \"\"\"\n  1099\t        Given a ModelForm return an unsaved instance. ``change`` is True if\n  1100\t        the object is being changed, and False if it's being added.\n</output>",
+      "timestamp": 1765480597.5421438
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The extra JOINs come from chaining `queryset = queryset.filter(or_queries)` once per search term; each chained filter can introduce a new join alias for related lookups. To avoid that, I\u2019ll build one combined Q object that ANDs together the per-term OR clauses, then apply `.filter()` once, which allows the ORM to reuse joins and prevents join explosion for multi-word searches. I\u2019ll edit `django/contrib/admin/options.py` accordingly.\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = \"\"\"            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                or_queries = models.Q(\n                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                    _connector=models.Q.OR,\n                )\n                queryset = queryset.filter(or_queries)\n\"\"\"\nnew = \"\"\"            term_queries = None\n            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                or_queries = models.Q(\n                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                    _connector=models.Q.OR,\n                )\n                if term_queries is None:\n                    term_queries = or_queries\n                else:\n                    term_queries = term_queries & or_queries\n            if term_queries is not None:\n                queryset = queryset.filter(term_queries)\n\"\"\"\n\nif old not in text:\n    raise SystemExit(\"Expected block not found; aborting to avoid corrupt edit.\")\n\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Patched\", path)\nPY\n```",
+      "timestamp": 1765480629.6196592,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgRRIfjGfDNTx10GKWJgU158N2Bg",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The extra JOINs come from chaining `queryset = queryset.filter(or_queries)` once per search term; each chained filter can introduce a new join alias for related lookups. To avoid that, I\u2019ll build one combined Q object that ANDs together the per-term OR clauses, then apply `.filter()` once, which allows the ORM to reuse joins and prevents join explosion for multi-word searches. I\u2019ll edit `django/contrib/admin/options.py` accordingly.\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = \"\"\"            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                or_queries = models.Q(\n                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                    _connector=models.Q.OR,\n                )\n                queryset = queryset.filter(or_queries)\n\"\"\"\nnew = \"\"\"            term_queries = None\n            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                or_queries = models.Q(\n                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                    _connector=models.Q.OR,\n                )\n                if term_queries is None:\n                    term_queries = or_queries\n                else:\n                    term_queries = term_queries & or_queries\n            if term_queries is not None:\n                queryset = queryset.filter(term_queries)\n\"\"\"\n\nif old not in text:\n    raise SystemExit(\"Expected block not found; aborting to avoid corrupt edit.\")\n\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Patched\", path)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480597,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 3727,
+            "completion_tokens": 1701,
+            "total_tokens": 5428,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1295,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.02465225
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nPatched django/contrib/admin/options.py\n</output>",
+      "timestamp": 1765480632.5911217
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I should re-open the modified section to confirm indentation and logic are correct, and that we now only call `queryset.filter()` once (after building the combined Q). This verifies the change is applied as intended without introducing syntax errors.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1015,1060p'\n```",
+      "timestamp": 1765480634.9196906,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgS0M304XTFZaz5sXsfO1EdwhD0L",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I should re-open the modified section to confirm indentation and logic are correct, and that we now only call `queryset.filter()` once (after building the combined Q). This verifies the change is applied as intended without introducing syntax errors.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1015,1060p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480632,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 4150,
+            "completion_tokens": 122,
+            "total_tokens": 4272,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 32,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0077104999999999995
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1015\t                try:\n  1016\t                    field = opts.get_field(path_part)\n  1017\t                except FieldDoesNotExist:\n  1018\t                    # Use valid query lookups.\n  1019\t                    if prev_field and prev_field.get_lookup(path_part):\n  1020\t                        return field_name\n  1021\t                else:\n  1022\t                    prev_field = field\n  1023\t                    if hasattr(field, 'path_infos'):\n  1024\t                        # Update opts to follow the relation.\n  1025\t                        opts = field.path_infos[-1].to_opts\n  1026\t            # Otherwise, use the field with icontains.\n  1027\t            return \"%s__icontains\" % field_name\n  1028\t\n  1029\t        may_have_duplicates = False\n  1030\t        search_fields = self.get_search_fields(request)\n  1031\t        if search_fields and search_term:\n  1032\t            orm_lookups = [construct_search(str(search_field))\n  1033\t                           for search_field in search_fields]\n  1034\t            term_queries = None\n  1035\t            for bit in smart_split(search_term):\n  1036\t                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n  1037\t                    bit = unescape_string_literal(bit)\n  1038\t                or_queries = models.Q(\n  1039\t                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1040\t                    _connector=models.Q.OR,\n  1041\t                )\n  1042\t                if term_queries is None:\n  1043\t                    term_queries = or_queries\n  1044\t                else:\n  1045\t                    term_queries = term_queries & or_queries\n  1046\t            if term_queries is not None:\n  1047\t                queryset = queryset.filter(term_queries)\n  1048\t            may_have_duplicates |= any(\n  1049\t                lookup_spawns_duplicates(self.opts, search_spec)\n  1050\t                for search_spec in orm_lookups\n  1051\t            )\n  1052\t        return queryset, may_have_duplicates\n  1053\t\n  1054\t    def get_preserved_filters(self, request):\n  1055\t        \"\"\"\n  1056\t        Return the preserved filters querystring.\n  1057\t        \"\"\"\n  1058\t        match = request.resolver_match\n  1059\t        if self.preserve_filters and match:\n  1060\t            opts = self.model._meta\n</output>",
+      "timestamp": 1765480635.1698716
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: To verify the fix actually reduces JOIN explosion, I\u2019ll run a small standalone Django ORM script in-memory: define `Client` and `ClientOffice` with a reverse relation named `clientoffice`, run `ModelAdmin.get_search_results()` with a multi-word term, and count the JOINs in the generated SQL. With the patch, it should stay at ~1 join rather than growing with the number of words.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n    INSTALLED_APPS=[\"django.contrib.contenttypes\"],\n    DEFAULT_AUTO_FIELD=\"django.db.models.AutoField\",\n)\n\nimport django\ndjango.setup()\n\nfrom django.db import models, connection\nfrom django.contrib.admin.options import ModelAdmin\nfrom django.contrib.admin.sites import AdminSite\n\nclass Client(models.Model):\n    name = models.CharField(max_length=100)\n    class Meta:\n        app_label = \"tapp\"\n\nclass ClientOffice(models.Model):\n    name = models.CharField(max_length=100)\n    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name=\"clientoffice\")\n    class Meta:\n        app_label = \"tapp\"\n\nwith connection.schema_editor() as se:\n    se.create_model(Client)\n    se.create_model(ClientOffice)\n\nclass ClientAdmin(ModelAdmin):\n    search_fields = (\"name\", \"clientoffice__name\")\n\nma = ClientAdmin(Client, AdminSite())\nqs, may_dup = ma.get_search_results(None, Client.objects.all(), \"alpha beta gamma delta\")\nsql = str(qs.query)\nprint(\"may_have_duplicates:\", may_dup)\nprint(\"JOIN count:\", sql.upper().count(\" JOIN \"))\nprint(sql)\nPY\n```",
+      "timestamp": 1765480664.7625687,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgS3u8l2RwlgyS42TQwDJ19uHfQ3",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: To verify the fix actually reduces JOIN explosion, I\u2019ll run a small standalone Django ORM script in-memory: define `Client` and `ClientOffice` with a reverse relation named `clientoffice`, run `ModelAdmin.get_search_results()` with a multi-word term, and count the JOINs in the generated SQL. With the patch, it should stay at ~1 join rather than growing with the number of words.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n    INSTALLED_APPS=[\"django.contrib.contenttypes\"],\n    DEFAULT_AUTO_FIELD=\"django.db.models.AutoField\",\n)\n\nimport django\ndjango.setup()\n\nfrom django.db import models, connection\nfrom django.contrib.admin.options import ModelAdmin\nfrom django.contrib.admin.sites import AdminSite\n\nclass Client(models.Model):\n    name = models.CharField(max_length=100)\n    class Meta:\n        app_label = \"tapp\"\n\nclass ClientOffice(models.Model):\n    name = models.CharField(max_length=100)\n    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name=\"clientoffice\")\n    class Meta:\n        app_label = \"tapp\"\n\nwith connection.schema_editor() as se:\n    se.create_model(Client)\n    se.create_model(ClientOffice)\n\nclass ClientAdmin(ModelAdmin):\n    search_fields = (\"name\", \"clientoffice__name\")\n\nma = ClientAdmin(Client, AdminSite())\nqs, may_dup = ma.get_search_results(None, Client.objects.all(), \"alpha beta gamma delta\")\nsql = str(qs.query)\nprint(\"may_have_duplicates:\", may_dup)\nprint(\"JOIN count:\", sql.upper().count(\" JOIN \"))\nprint(sql)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480635,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 4799,
+            "completion_tokens": 1884,
+            "total_tokens": 6683,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 1500,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.02939825
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>1</returncode>\n<output>\nTraceback (most recent call last):\n  File \"<stdin>\", line 36, in <module>\n  File \"/testbed/django/contrib/admin/options.py\", line 1047, in get_search_results\n    queryset = queryset.filter(term_queries)\n  File \"/testbed/django/db/models/query.py\", line 979, in filter\n    return self._filter_or_exclude(False, args, kwargs)\n  File \"/testbed/django/db/models/query.py\", line 997, in _filter_or_exclude\n    clone._filter_or_exclude_inplace(negate, args, kwargs)\n  File \"/testbed/django/db/models/query.py\", line 1004, in _filter_or_exclude_inplace\n    self._query.add_q(Q(*args, **kwargs))\n  File \"/testbed/django/db/models/sql/query.py\", line 1395, in add_q\n    clause, _ = self._add_q(q_object, self.used_aliases)\n  File \"/testbed/django/db/models/sql/query.py\", line 1416, in _add_q\n    child_clause, needed_inner = self.build_filter(\n  File \"/testbed/django/db/models/sql/query.py\", line 1272, in build_filter\n    return self._add_q(\n  File \"/testbed/django/db/models/sql/query.py\", line 1416, in _add_q\n    child_clause, needed_inner = self.build_filter(\n  File \"/testbed/django/db/models/sql/query.py\", line 1272, in build_filter\n    return self._add_q(\n  File \"/testbed/django/db/models/sql/query.py\", line 1416, in _add_q\n    child_clause, needed_inner = self.build_filter(\n  File \"/testbed/django/db/models/sql/query.py\", line 1291, in build_filter\n    lookups, parts, reffed_expression = self.solve_lookup_type(arg)\n  File \"/testbed/django/db/models/sql/query.py\", line 1119, in solve_lookup_type\n    _, field, _, lookup_parts = self.names_to_path(lookup_splitted, self.get_meta())\n  File \"/testbed/django/db/models/sql/query.py\", line 1542, in names_to_path\n    raise FieldError(\"Cannot resolve keyword '%s' into field. \"\ndjango.core.exceptions.FieldError: Cannot resolve keyword 'clientoffice' into field. Choices are: id, name\n</output>",
+      "timestamp": 1765480671.810608
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The current patch (single combined Q) may change semantics for multi-valued relations (reverse FK/M2M). To find a safer approach, I need to understand Django\u2019s internal \u201csticky\u201d filtering/join reuse mechanisms (e.g., `_next_is_sticky`, `used_aliases`) and how admin search currently interacts with them. I\u2019ll search the ORM for `_next_is_sticky` to see how it\u2019s intended to be used.\n```bash\ncd /testbed && grep -RIn --line-number \"_next_is_sticky\" django/db/models | head -n 50\n```",
+      "timestamp": 1765480797.2460515,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgSeL5FLGE9UzGntozSuVjeIzYTH",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The current patch (single combined Q) may change semantics for multi-valued relations (reverse FK/M2M). To find a safer approach, I need to understand Django\u2019s internal \u201csticky\u201d filtering/join reuse mechanisms (e.g., `_next_is_sticky`, `used_aliases`) and how admin search currently interacts with them. I\u2019ll search the ORM for `_next_is_sticky` to see how it\u2019s intended to be used.\n```bash\ncd /testbed && grep -RIn --line-number \"_next_is_sticky\" django/db/models | head -n 50\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480672,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 5707,
+            "completion_tokens": 7933,
+            "total_tokens": 13640,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 7790,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.11904725000000001
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndjango/db/models/fields/related_descriptors.py:913:            return queryset._next_is_sticky().filter(**self.core_filters)\ndjango/db/models/fields/related_descriptors.py:936:            queryset = queryset._next_is_sticky().filter(**query)\ndjango/db/models/query.py:1364:    def _next_is_sticky(self):\n</output>",
+      "timestamp": 1765480797.4636114
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to inspect `QuerySet._next_is_sticky()` to understand how it affects alias reuse and joins. Admin search could potentially call this before chaining `.filter()` per term to prevent new joins from being generated, which would solve the original issue without changing search semantics across multi-valued relations.\n\n```bash\ncd /testbed && nl -ba django/db/models/query.py | sed -n '1340,1395p'\n```",
+      "timestamp": 1765480800.6589,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgUfqTeJHqImV3fr54PaahiYDlR1",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to inspect `QuerySet._next_is_sticky()` to understand how it affects alias reuse and joins. Admin search could potentially call this before chaining `.filter()` per term to prevent new joins from being generated, which would solve the original issue without changing search semantics across multi-valued relations.\n\n```bash\ncd /testbed && nl -ba django/db/models/query.py | sed -n '1340,1395p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480797,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 5931,
+            "completion_tokens": 114,
+            "total_tokens": 6045,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 12,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 1664
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00792645
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1340\t            obj.query.filter_is_sticky = True\n  1341\t            obj._sticky_filter = False\n  1342\t        return obj\n  1343\t\n  1344\t    def _clone(self):\n  1345\t        \"\"\"\n  1346\t        Return a copy of the current QuerySet. A lightweight alternative\n  1347\t        to deepcopy().\n  1348\t        \"\"\"\n  1349\t        c = self.__class__(model=self.model, query=self.query.chain(), using=self._db, hints=self._hints)\n  1350\t        c._sticky_filter = self._sticky_filter\n  1351\t        c._for_write = self._for_write\n  1352\t        c._prefetch_related_lookups = self._prefetch_related_lookups[:]\n  1353\t        c._known_related_objects = self._known_related_objects\n  1354\t        c._iterable_class = self._iterable_class\n  1355\t        c._fields = self._fields\n  1356\t        return c\n  1357\t\n  1358\t    def _fetch_all(self):\n  1359\t        if self._result_cache is None:\n  1360\t            self._result_cache = list(self._iterable_class(self))\n  1361\t        if self._prefetch_related_lookups and not self._prefetch_done:\n  1362\t            self._prefetch_related_objects()\n  1363\t\n  1364\t    def _next_is_sticky(self):\n  1365\t        \"\"\"\n  1366\t        Indicate that the next filter call and the one following that should\n  1367\t        be treated as a single filter. This is only important when it comes to\n  1368\t        determining when to reuse tables for many-to-many filters. Required so\n  1369\t        that we can filter naturally on the results of related managers.\n  1370\t\n  1371\t        This doesn't return a clone of the current QuerySet (it returns\n  1372\t        \"self\"). The method is only used internally and should be immediately\n  1373\t        followed by a filter() that does create a clone.\n  1374\t        \"\"\"\n  1375\t        self._sticky_filter = True\n  1376\t        return self\n  1377\t\n  1378\t    def _merge_sanity_check(self, other):\n  1379\t        \"\"\"Check that two QuerySet classes may be merged.\"\"\"\n  1380\t        if self._fields is not None and (\n  1381\t                set(self.query.values_select) != set(other.query.values_select) or\n  1382\t                set(self.query.extra_select) != set(other.query.extra_select) or\n  1383\t                set(self.query.annotation_select) != set(other.query.annotation_select)):\n  1384\t            raise TypeError(\n  1385\t                \"Merging '%s' classes must involve the same values in each case.\"\n  1386\t                % self.__class__.__name__\n  1387\t            )\n  1388\t\n  1389\t    def _merge_known_related_objects(self, other):\n  1390\t        \"\"\"\n  1391\t        Keep track of all known related objects from either QuerySet instance.\n  1392\t        \"\"\"\n  1393\t        for field, objects in other._known_related_objects.items():\n  1394\t            self._known_related_objects.setdefault(field, {}).update(objects)\n  1395\t\n</output>",
+      "timestamp": 1765480801.0586777
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to see whether this Django codebase supports `Exists`/`OuterRef` expressions (which would allow implementing multi-term search using correlated subqueries to avoid repeated JOINs while preserving semantics). I\u2019ll search for an `Exists` expression class in the ORM.\n```bash\ncd /testbed && grep -RIn --line-number \"class Exists\" django/db/models | head -n 50\n```",
+      "timestamp": 1765480899.5700803,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgUjmQwx7H1kMIYUeKEXBOdgcBue",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to see whether this Django codebase supports `Exists`/`OuterRef` expressions (which would allow implementing multi-term search using correlated subqueries to avoid repeated JOINs while preserving semantics). I\u2019ll search for an `Exists` expression class in the ORM.\n```bash\ncd /testbed && grep -RIn --line-number \"class Exists\" django/db/models | head -n 50\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480801,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6787,
+            "completion_tokens": 4767,
+            "total_tokens": 11554,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 4662,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 5760
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.06807324999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndjango/db/models/expressions.py:1193:class Exists(Subquery):\n</output>",
+      "timestamp": 1765480899.7659254
+    },
+    {
+      "role": "assistant",
+      "content": "Need to follow rules: one bash command. We'll inspect implementation. Let's run grep for filter_is_sticky use.\nTHOUGHT: To decide whether admin search should use `_next_is_sticky()` (to reuse joins without altering semantics too much) or a subquery-based approach, I need to understand how \u201csticky filters\u201d affect join alias reuse. I\u2019ll locate where `filter_is_sticky` is set/used in the ORM query code.\n\n```bash\ncd /testbed && grep -RIn --line-number \"filter_is_sticky\" django/db/models | head -n 80\n```",
+      "timestamp": 1765480910.2874296,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgWJtTRBXFk1B7IuU15kBaPrw4nl",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "Need to follow rules: one bash command. We'll inspect implementation. Let's run grep for filter_is_sticky use.\nTHOUGHT: To decide whether admin search should use `_next_is_sticky()` (to reuse joins without altering semantics too much) or a subquery-based approach, I need to understand how \u201csticky filters\u201d affect join alias reuse. I\u2019ll locate where `filter_is_sticky` is set/used in the ORM query code.\n\n```bash\ncd /testbed && grep -RIn --line-number \"filter_is_sticky\" django/db/models | head -n 80\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480899,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 6916,
+            "completion_tokens": 465,
+            "total_tokens": 7381,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 326,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.016667
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndjango/db/models/sql/query.py:175:        self.filter_is_sticky = False\ndjango/db/models/sql/query.py:351:        if not obj.filter_is_sticky:\ndjango/db/models/sql/query.py:353:        obj.filter_is_sticky = False\ndjango/db/models/query.py:1340:            obj.query.filter_is_sticky = True\n</output>",
+      "timestamp": 1765480910.7043052
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll inspect the part of `django/db/models/sql/query.py` where `filter_is_sticky` influences query cloning/alias reuse. This will tell me whether simply adding `_next_is_sticky()` before each chained `.filter()` in admin search can prevent extra JOINs while keeping the original \u201cAND across terms\u201d semantics on multi-valued relations.\n\n```bash\ncd /testbed && nl -ba django/db/models/sql/query.py | sed -n '320,380p'\n```",
+      "timestamp": 1765480913.2095373,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgWUGeq4jfViUNXo0iQovMwfw2tO",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll inspect the part of `django/db/models/sql/query.py` where `filter_is_sticky` influences query cloning/alias reuse. This will tell me whether simply adding `_next_is_sticky()` before each chained `.filter()` in admin search can prevent extra JOINs while keeping the original \u201cAND across terms\u201d semantics on multi-valued relations.\n\n```bash\ncd /testbed && nl -ba django/db/models/sql/query.py | sed -n '320,380p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480910,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 7137,
+            "completion_tokens": 122,
+            "total_tokens": 7259,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 10,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 6784
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00194495
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n   320\t        # It will get re-populated in the cloned queryset the next time it's\n   321\t        # used.\n   322\t        obj._annotation_select_cache = None\n   323\t        obj.extra = self.extra.copy()\n   324\t        if self.extra_select_mask is not None:\n   325\t            obj.extra_select_mask = self.extra_select_mask.copy()\n   326\t        if self._extra_select_cache is not None:\n   327\t            obj._extra_select_cache = self._extra_select_cache.copy()\n   328\t        if self.select_related is not False:\n   329\t            # Use deepcopy because select_related stores fields in nested\n   330\t            # dicts.\n   331\t            obj.select_related = copy.deepcopy(obj.select_related)\n   332\t        if 'subq_aliases' in self.__dict__:\n   333\t            obj.subq_aliases = self.subq_aliases.copy()\n   334\t        obj.used_aliases = self.used_aliases.copy()\n   335\t        obj._filtered_relations = self._filtered_relations.copy()\n   336\t        # Clear the cached_property\n   337\t        try:\n   338\t            del obj.base_table\n   339\t        except AttributeError:\n   340\t            pass\n   341\t        return obj\n   342\t\n   343\t    def chain(self, klass=None):\n   344\t        \"\"\"\n   345\t        Return a copy of the current Query that's ready for another operation.\n   346\t        The klass argument changes the type of the Query, e.g. UpdateQuery.\n   347\t        \"\"\"\n   348\t        obj = self.clone()\n   349\t        if klass and obj.__class__ != klass:\n   350\t            obj.__class__ = klass\n   351\t        if not obj.filter_is_sticky:\n   352\t            obj.used_aliases = set()\n   353\t        obj.filter_is_sticky = False\n   354\t        if hasattr(obj, '_setup_query'):\n   355\t            obj._setup_query()\n   356\t        return obj\n   357\t\n   358\t    def relabeled_clone(self, change_map):\n   359\t        clone = self.clone()\n   360\t        clone.change_aliases(change_map)\n   361\t        return clone\n   362\t\n   363\t    def _get_col(self, target, field, alias):\n   364\t        if not self.alias_cols:\n   365\t            alias = None\n   366\t        return target.get_col(alias, field)\n   367\t\n   368\t    def rewrite_cols(self, annotation, col_cnt):\n   369\t        # We must make sure the inner query has the referred columns in it.\n   370\t        # If we are aggregating over an annotation, then Django uses Ref()\n   371\t        # instances to note this. However, if we are annotating over a column\n   372\t        # of a related model, then it might be that column isn't part of the\n   373\t        # SELECT clause of the inner query, and we must manually make sure\n   374\t        # the column is selected. An example case is:\n   375\t        #    .aggregate(Sum('author__awards'))\n   376\t        # Resolving this expression results in a join to author, but there\n   377\t        # is no guarantee the awards column of author is in the select clause\n   378\t        # of the query. Thus we must manually add the column to the inner\n   379\t        # query.\n   380\t        orig_exprs = annotation.get_source_expressions()\n</output>",
+      "timestamp": 1765480913.4083958
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ve changed core admin code, so I should at least sanity-check that the modified module still parses/compiles. Running `py_compile` on the edited file will catch any syntax/indentation issues before I proceed further.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+      "timestamp": 1765480986.3300793,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgWXgzCtFwMK7BllWBphHIC5BNPy",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ve changed core admin code, so I should at least sanity-check that the modified module still parses/compiles. Running `py_compile` on the edited file will catch any syntax/indentation issues before I proceed further.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480913,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8015,
+            "completion_tokens": 3353,
+            "total_tokens": 11368,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3273,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 6784
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.049163450000000004
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765480986.495702
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: To implement the proper fix (likely using `_next_is_sticky()` to preserve join alias reuse across successive `.filter()` calls without changing multi-valued relation semantics), I need to inspect `QuerySet._chain()` to see exactly how `_sticky_filter` turns into `query.filter_is_sticky` and how long it persists.\n\n```bash\ncd /testbed && nl -ba django/db/models/query.py | sed -n '1280,1355p'\n```",
+      "timestamp": 1765480994.2387187,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgXiZZQMHzMkgvvhrh7bXPI98i8Q",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: To implement the proper fix (likely using `_next_is_sticky()` to preserve join alias reuse across successive `.filter()` calls without changing multi-valued relation semantics), I need to inspect `QuerySet._chain()` to see exactly how `_sticky_filter` turns into `query.filter_is_sticky` and how long it persists.\n\n```bash\ncd /testbed && nl -ba django/db/models/query.py | sed -n '1280,1355p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480986,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 8111,
+            "completion_tokens": 403,
+            "total_tokens": 8514,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 289,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.005942650000000001
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1280\t        ):\n  1281\t            return True\n  1282\t        else:\n  1283\t            return False\n  1284\t\n  1285\t    @property\n  1286\t    def db(self):\n  1287\t        \"\"\"Return the database used if this query is executed now.\"\"\"\n  1288\t        if self._for_write:\n  1289\t            return self._db or router.db_for_write(self.model, **self._hints)\n  1290\t        return self._db or router.db_for_read(self.model, **self._hints)\n  1291\t\n  1292\t    ###################\n  1293\t    # PRIVATE METHODS #\n  1294\t    ###################\n  1295\t\n  1296\t    def _insert(self, objs, fields, returning_fields=None, raw=False, using=None, ignore_conflicts=False):\n  1297\t        \"\"\"\n  1298\t        Insert a new record for the given model. This provides an interface to\n  1299\t        the InsertQuery class and is how Model.save() is implemented.\n  1300\t        \"\"\"\n  1301\t        self._for_write = True\n  1302\t        if using is None:\n  1303\t            using = self.db\n  1304\t        query = sql.InsertQuery(self.model, ignore_conflicts=ignore_conflicts)\n  1305\t        query.insert_values(fields, objs, raw=raw)\n  1306\t        return query.get_compiler(using=using).execute_sql(returning_fields)\n  1307\t    _insert.alters_data = True\n  1308\t    _insert.queryset_only = False\n  1309\t\n  1310\t    def _batched_insert(self, objs, fields, batch_size, ignore_conflicts=False):\n  1311\t        \"\"\"\n  1312\t        Helper method for bulk_create() to insert objs one batch at a time.\n  1313\t        \"\"\"\n  1314\t        connection = connections[self.db]\n  1315\t        if ignore_conflicts and not connection.features.supports_ignore_conflicts:\n  1316\t            raise NotSupportedError('This database backend does not support ignoring conflicts.')\n  1317\t        ops = connection.ops\n  1318\t        max_batch_size = max(ops.bulk_batch_size(fields, objs), 1)\n  1319\t        batch_size = min(batch_size, max_batch_size) if batch_size else max_batch_size\n  1320\t        inserted_rows = []\n  1321\t        bulk_return = connection.features.can_return_rows_from_bulk_insert\n  1322\t        for item in [objs[i:i + batch_size] for i in range(0, len(objs), batch_size)]:\n  1323\t            if bulk_return and not ignore_conflicts:\n  1324\t                inserted_rows.extend(self._insert(\n  1325\t                    item, fields=fields, using=self.db,\n  1326\t                    returning_fields=self.model._meta.db_returning_fields,\n  1327\t                    ignore_conflicts=ignore_conflicts,\n  1328\t                ))\n  1329\t            else:\n  1330\t                self._insert(item, fields=fields, using=self.db, ignore_conflicts=ignore_conflicts)\n  1331\t        return inserted_rows\n  1332\t\n  1333\t    def _chain(self):\n  1334\t        \"\"\"\n  1335\t        Return a copy of the current QuerySet that's ready for another\n  1336\t        operation.\n  1337\t        \"\"\"\n  1338\t        obj = self._clone()\n  1339\t        if obj._sticky_filter:\n  1340\t            obj.query.filter_is_sticky = True\n  1341\t            obj._sticky_filter = False\n  1342\t        return obj\n  1343\t\n  1344\t    def _clone(self):\n  1345\t        \"\"\"\n  1346\t        Return a copy of the current QuerySet. A lightweight alternative\n  1347\t        to deepcopy().\n  1348\t        \"\"\"\n  1349\t        c = self.__class__(model=self.model, query=self.query.chain(), using=self._db, hints=self._hints)\n  1350\t        c._sticky_filter = self._sticky_filter\n  1351\t        c._for_write = self._for_write\n  1352\t        c._prefetch_related_lookups = self._prefetch_related_lookups[:]\n  1353\t        c._known_related_objects = self._known_related_objects\n  1354\t        c._iterable_class = self._iterable_class\n  1355\t        c._fields = self._fields\n</output>",
+      "timestamp": 1765480994.385066
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The current change I made (combining all terms into one `Q` and filtering once) can change semantics for multi-valued relations (reverse FK/M2M). A better general fix for \u201cJOIN explosion\u201d is to keep the original semantics (AND across terms, where different related rows may satisfy different terms) while avoiding multiplying joins in one query. I\u2019ll rewrite `get_search_results()` so that when the search lookups can spawn duplicates and there are multiple terms, it applies each term as a separate `pk__in` subquery (semi-join) rather than stacking multiple JOINs in the outer query. This should address the performance issue without changing results.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = \"\"\"            orm_lookups = [construct_search(str(search_field))\n                           for search_field in search_fields]\n            term_queries = None\n            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                or_queries = models.Q(\n                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                    _connector=models.Q.OR,\n                )\n                if term_queries is None:\n                    term_queries = or_queries\n                else:\n                    term_queries = term_queries & or_queries\n            if term_queries is not None:\n                queryset = queryset.filter(term_queries)\n            may_have_duplicates |= any(\n                lookup_spawns_duplicates(self.opts, search_spec)\n                for search_spec in orm_lookups\n            )\n\"\"\"\n\nnew = \"\"\"            orm_lookups = [construct_search(str(search_field))\n                           for search_field in search_fields]\n            bits = []\n            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                bits.append(bit)\n\n            may_have_duplicates |= any(\n                lookup_spawns_duplicates(self.opts, search_spec)\n                for search_spec in orm_lookups\n            )\n\n            # Avoid generating a JOIN per search term for multi-valued relations\n            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n            if may_have_duplicates and len(bits) > 1:\n                base_queryset = queryset\n                for bit in bits:\n                    or_queries = models.Q(\n                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                        _connector=models.Q.OR,\n                    )\n                    inner_qs = base_queryset.filter(or_queries).order_by().values_list('pk', flat=True)\n                    queryset = queryset.filter(pk__in=inner_qs)\n            else:\n                for bit in bits:\n                    or_queries = models.Q(\n                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                        _connector=models.Q.OR,\n                    )\n                    queryset = queryset.filter(or_queries)\n\"\"\"\n\nif old not in text:\n    raise SystemExit(\"Expected block not found; aborting to avoid corrupt edit.\")\n\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Repatched\", path)\nPY\n```",
+      "timestamp": 1765481149.2262998,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgXqTkWmVVzjJw0zziQS7kPpgZEH",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The current change I made (combining all terms into one `Q` and filtering once) can change semantics for multi-valued relations (reverse FK/M2M). A better general fix for \u201cJOIN explosion\u201d is to keep the original semantics (AND across terms, where different related rows may satisfy different terms) while avoiding multiplying joins in one query. I\u2019ll rewrite `get_search_results()` so that when the search lookups can spawn duplicates and there are multiple terms, it applies each term as a separate `pk__in` subquery (semi-join) rather than stacking multiple JOINs in the outer query. This should address the performance issue without changing results.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = \"\"\"            orm_lookups = [construct_search(str(search_field))\n                           for search_field in search_fields]\n            term_queries = None\n            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                or_queries = models.Q(\n                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                    _connector=models.Q.OR,\n                )\n                if term_queries is None:\n                    term_queries = or_queries\n                else:\n                    term_queries = term_queries & or_queries\n            if term_queries is not None:\n                queryset = queryset.filter(term_queries)\n            may_have_duplicates |= any(\n                lookup_spawns_duplicates(self.opts, search_spec)\n                for search_spec in orm_lookups\n            )\n\"\"\"\n\nnew = \"\"\"            orm_lookups = [construct_search(str(search_field))\n                           for search_field in search_fields]\n            bits = []\n            for bit in smart_split(search_term):\n                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                    bit = unescape_string_literal(bit)\n                bits.append(bit)\n\n            may_have_duplicates |= any(\n                lookup_spawns_duplicates(self.opts, search_spec)\n                for search_spec in orm_lookups\n            )\n\n            # Avoid generating a JOIN per search term for multi-valued relations\n            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n            if may_have_duplicates and len(bits) > 1:\n                base_queryset = queryset\n                for bit in bits:\n                    or_queries = models.Q(\n                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                        _connector=models.Q.OR,\n                    )\n                    inner_qs = base_queryset.filter(or_queries).order_by().values_list('pk', flat=True)\n                    queryset = queryset.filter(pk__in=inner_qs)\n            else:\n                for bit in bits:\n                    or_queries = models.Q(\n                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                        _connector=models.Q.OR,\n                    )\n                    queryset = queryset.filter(or_queries)\n\"\"\"\n\nif old not in text:\n    raise SystemExit(\"Expected block not found; aborting to avoid corrupt edit.\")\n\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Repatched\", path)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765480994,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 9221,
+            "completion_tokens": 9072,
+            "total_tokens": 18293,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 8382,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 3712
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.12763834999999998
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nRepatched django/contrib/admin/options.py\n</output>",
+      "timestamp": 1765481149.3789215
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to inspect the updated section to ensure the logic is correct, indentation matches surrounding code, and we didn\u2019t accidentally change behavior for the single-term case. Then I\u2019ll compile the file.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1025,1065p'\n```",
+      "timestamp": 1765481150.847494,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgaLD5GVm2WmrHv6ryIusjKkaKjw",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I need to inspect the updated section to ensure the logic is correct, indentation matches surrounding code, and we didn\u2019t accidentally change behavior for the single-term case. Then I\u2019ll compile the file.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1025,1065p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481149,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 9935,
+            "completion_tokens": 76,
+            "total_tokens": 10011,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.018450249999999998
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1025\t                        opts = field.path_infos[-1].to_opts\n  1026\t            # Otherwise, use the field with icontains.\n  1027\t            return \"%s__icontains\" % field_name\n  1028\t\n  1029\t        may_have_duplicates = False\n  1030\t        search_fields = self.get_search_fields(request)\n  1031\t        if search_fields and search_term:\n  1032\t            orm_lookups = [construct_search(str(search_field))\n  1033\t                           for search_field in search_fields]\n  1034\t            bits = []\n  1035\t            for bit in smart_split(search_term):\n  1036\t                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n  1037\t                    bit = unescape_string_literal(bit)\n  1038\t                bits.append(bit)\n  1039\t\n  1040\t            may_have_duplicates |= any(\n  1041\t                lookup_spawns_duplicates(self.opts, search_spec)\n  1042\t                for search_spec in orm_lookups\n  1043\t            )\n  1044\t\n  1045\t            # Avoid generating a JOIN per search term for multi-valued relations\n  1046\t            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n  1047\t            if may_have_duplicates and len(bits) > 1:\n  1048\t                base_queryset = queryset\n  1049\t                for bit in bits:\n  1050\t                    or_queries = models.Q(\n  1051\t                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1052\t                        _connector=models.Q.OR,\n  1053\t                    )\n  1054\t                    inner_qs = base_queryset.filter(or_queries).order_by().values_list('pk', flat=True)\n  1055\t                    queryset = queryset.filter(pk__in=inner_qs)\n  1056\t            else:\n  1057\t                for bit in bits:\n  1058\t                    or_queries = models.Q(\n  1059\t                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1060\t                        _connector=models.Q.OR,\n  1061\t                    )\n  1062\t                    queryset = queryset.filter(or_queries)\n  1063\t        return queryset, may_have_duplicates\n  1064\t\n  1065\t    def get_preserved_filters(self, request):\n</output>",
+      "timestamp": 1765481150.9812922
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The new logic introduces subqueries and reorders the `may_have_duplicates` computation, so I should re-run a syntax compilation check for the edited admin module to ensure it still imports cleanly.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+      "timestamp": 1765481153.3345156,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgaNJdiOElr2DbRyMdsTqFzgBZuV",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The new logic introduces subqueries and reorders the `may_have_duplicates` computation, so I should re-run a syntax compilation check for the edited admin module to ensure it still imports cleanly.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481151,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 10555,
+            "completion_tokens": 85,
+            "total_tokens": 10640,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 12,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 7808
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.00634165
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765481153.5011656
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I should validate that the new admin search logic actually avoids stacking multiple JOINs in a single SQL statement for multi-word searches over multi-valued relations. A reliable way is to use built-in `auth.User` with the M2M `groups__name` lookup and print the generated SQL + JOIN count for a multi-word term.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n    INSTALLED_APPS=[\n        \"django.contrib.contenttypes\",\n        \"django.contrib.auth\",\n        \"django.contrib.admin\",\n    ],\n    MIDDLEWARE=[],\n    DEFAULT_AUTO_FIELD=\"django.db.models.AutoField\",\n)\n\nimport django\ndjango.setup()\n\nfrom django.contrib.auth.models import User\nfrom django.contrib.admin.options import ModelAdmin\nfrom django.contrib.admin.sites import AdminSite\n\nclass UserAdmin(ModelAdmin):\n    search_fields = (\"username\", \"groups__name\")\n\nma = UserAdmin(User, AdminSite())\nqs, may_dup = ma.get_search_results(None, User.objects.all(), \"alpha beta gamma delta\")\nsql = str(qs.query)\nprint(\"may_have_duplicates:\", may_dup)\nprint(\"JOIN count:\", sql.upper().count(\" JOIN \"))\nprint(sql)\nPY\n```",
+      "timestamp": 1765481227.7147415,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgaPpgEnQ0kiE2m9eWWWkCZ2VlQL",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I should validate that the new admin search logic actually avoids stacking multiple JOINs in a single SQL statement for multi-word searches over multi-valued relations. A reliable way is to use built-in `auth.User` with the M2M `groups__name` lookup and print the generated SQL + JOIN count for a multi-word term.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n    INSTALLED_APPS=[\n        \"django.contrib.contenttypes\",\n        \"django.contrib.auth\",\n        \"django.contrib.admin\",\n    ],\n    MIDDLEWARE=[],\n    DEFAULT_AUTO_FIELD=\"django.db.models.AutoField\",\n)\n\nimport django\ndjango.setup()\n\nfrom django.contrib.auth.models import User\nfrom django.contrib.admin.options import ModelAdmin\nfrom django.contrib.admin.sites import AdminSite\n\nclass UserAdmin(ModelAdmin):\n    search_fields = (\"username\", \"groups__name\")\n\nma = UserAdmin(User, AdminSite())\nqs, may_dup = ma.get_search_results(None, User.objects.all(), \"alpha beta gamma delta\")\nsql = str(qs.query)\nprint(\"may_have_duplicates:\", may_dup)\nprint(\"JOIN count:\", sql.upper().count(\" JOIN \"))\nprint(sql)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481153,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 10644,
+            "completion_tokens": 3684,
+            "total_tokens": 14328,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 3392,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 10368
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0497854
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nmay_have_duplicates: True\nJOIN count: 8\nSELECT \"auth_user\".\"id\", \"auth_user\".\"password\", \"auth_user\".\"last_login\", \"auth_user\".\"is_superuser\", \"auth_user\".\"username\", \"auth_user\".\"first_name\", \"auth_user\".\"last_name\", \"auth_user\".\"email\", \"auth_user\".\"is_staff\", \"auth_user\".\"is_active\", \"auth_user\".\"date_joined\" FROM \"auth_user\" WHERE (\"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %alpha% ESCAPE '\\' OR U2.\"name\" LIKE %alpha% ESCAPE '\\')) AND \"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %beta% ESCAPE '\\' OR U2.\"name\" LIKE %beta% ESCAPE '\\')) AND \"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %gamma% ESCAPE '\\' OR U2.\"name\" LIKE %gamma% ESCAPE '\\')) AND \"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %delta% ESCAPE '\\' OR U2.\"name\" LIKE %delta% ESCAPE '\\')))\n</output>",
+      "timestamp": 1765481228.2316682
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: In the new \u201csemi-join via subqueries\u201d branch, the outer queryset no longer introduces JOINs from the search fields, so it won\u2019t actually produce duplicate rows due to multi-valued relations. However, `may_have_duplicates` is still set to True, which can force an unnecessary `.distinct()` later in the admin changelist. I\u2019ll adjust the code to set `may_have_duplicates = False` after applying the pk__in subqueries.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nneedle = \"\"\"                for bit in bits:\n                    or_queries = models.Q(\n                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                        _connector=models.Q.OR,\n                    )\n                    inner_qs = base_queryset.filter(or_queries).order_by().values_list('pk', flat=True)\n                    queryset = queryset.filter(pk__in=inner_qs)\n\"\"\"\nreplacement = needle + \"                may_have_duplicates = False\\n\"\n\nif needle not in text:\n    raise SystemExit(\"Expected insertion point not found; aborting.\")\n\npath.write_text(text.replace(needle, replacement), encoding=\"utf-8\")\nprint(\"Updated may_have_duplicates handling in\", path)\nPY\n```",
+      "timestamp": 1765481316.760444,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgbcALnB5LC57UMQ9289lMeKQDqX",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: In the new \u201csemi-join via subqueries\u201d branch, the outer queryset no longer introduces JOINs from the search fields, so it won\u2019t actually produce duplicate rows due to multi-valued relations. However, `may_have_duplicates` is still set to True, which can force an unnecessary `.distinct()` later in the admin changelist. I\u2019ll adjust the code to set `may_have_duplicates = False` after applying the pk__in subqueries.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\n\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nneedle = \"\"\"                for bit in bits:\n                    or_queries = models.Q(\n                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n                        _connector=models.Q.OR,\n                    )\n                    inner_qs = base_queryset.filter(or_queries).order_by().values_list('pk', flat=True)\n                    queryset = queryset.filter(pk__in=inner_qs)\n\"\"\"\nreplacement = needle + \"                may_have_duplicates = False\\n\"\n\nif needle not in text:\n    raise SystemExit(\"Expected insertion point not found; aborting.\")\n\npath.write_text(text.replace(needle, replacement), encoding=\"utf-8\")\nprint(\"Updated may_have_duplicates handling in\", path)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481228,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 11441,
+            "completion_tokens": 4608,
+            "total_tokens": 16049,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 4321,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 9856
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.06499255
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nUpdated may_have_duplicates handling in django/contrib/admin/options.py\n</output>",
+      "timestamp": 1765481316.929281
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll re-check the edited portion to confirm `may_have_duplicates` is reset only in the subquery path, and that indentation is correct.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1038,1065p'\n```",
+      "timestamp": 1765481318.3398142,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clgd3IcjUIBOlyEQ7tCPDa8GOg9op",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll re-check the edited portion to confirm `may_have_duplicates` is reset only in the subquery path, and that indentation is correct.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1038,1065p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481317,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 11757,
+            "completion_tokens": 66,
+            "total_tokens": 11823,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 9856
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0059755500000000005
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1038\t                bits.append(bit)\n  1039\t\n  1040\t            may_have_duplicates |= any(\n  1041\t                lookup_spawns_duplicates(self.opts, search_spec)\n  1042\t                for search_spec in orm_lookups\n  1043\t            )\n  1044\t\n  1045\t            # Avoid generating a JOIN per search term for multi-valued relations\n  1046\t            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n  1047\t            if may_have_duplicates and len(bits) > 1:\n  1048\t                base_queryset = queryset\n  1049\t                for bit in bits:\n  1050\t                    or_queries = models.Q(\n  1051\t                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1052\t                        _connector=models.Q.OR,\n  1053\t                    )\n  1054\t                    inner_qs = base_queryset.filter(or_queries).order_by().values_list('pk', flat=True)\n  1055\t                    queryset = queryset.filter(pk__in=inner_qs)\n  1056\t                may_have_duplicates = False\n  1057\t            else:\n  1058\t                for bit in bits:\n  1059\t                    or_queries = models.Q(\n  1060\t                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1061\t                        _connector=models.Q.OR,\n  1062\t                    )\n  1063\t                    queryset = queryset.filter(or_queries)\n  1064\t        return queryset, may_have_duplicates\n  1065\t\n</output>",
+      "timestamp": 1765481318.477384
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: After changing the admin search logic again, I should re-run a compile check to ensure the module still imports and there are no syntax/indentation issues.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+      "timestamp": 1765481320.7954593,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clgd4nvfd5gDJ56zT4PDeT2gCQvEx",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: After changing the admin search logic again, I should re-run a compile check to ensure the module still imports and there are no syntax/indentation issues.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481318,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 12187,
+            "completion_tokens": 71,
+            "total_tokens": 12258,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 6,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 10880
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0042752499999999995
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765481320.9554083
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I\u2019ll rerun the earlier ORM script using `auth.User` with `groups__name` to confirm that in the multi-term, duplicate-spawning case we now return `may_have_duplicates=False` (since we used pk__in subqueries) and to inspect the generated SQL.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n    INSTALLED_APPS=[\n        \"django.contrib.contenttypes\",\n        \"django.contrib.auth\",\n        \"django.contrib.admin\",\n    ],\n    MIDDLEWARE=[],\n    DEFAULT_AUTO_FIELD=\"django.db.models.AutoField\",\n)\n\nimport django\ndjango.setup()\n\nfrom django.contrib.auth.models import User\nfrom django.contrib.admin.options import ModelAdmin\nfrom django.contrib.admin.sites import AdminSite\n\nclass UserAdmin(ModelAdmin):\n    search_fields = (\"username\", \"groups__name\")\n\nma = UserAdmin(User, AdminSite())\nqs, may_dup = ma.get_search_results(None, User.objects.all(), \"alpha beta gamma delta\")\nsql = str(qs.query)\nprint(\"may_have_duplicates:\", may_dup)\nprint(\"JOIN count:\", sql.upper().count(\" JOIN \"))\nprint(sql)\nPY\n```",
+      "timestamp": 1765481325.0793495,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clgd7PCFjQdZ1Kmg2yyorHNQsYGn1",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I\u2019ll rerun the earlier ORM script using `auth.User` with `groups__name` to confirm that in the multi-term, duplicate-spawning case we now return `may_have_duplicates=False` (since we used pk__in subqueries) and to inspect the generated SQL.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom django.conf import settings\n\nsettings.configure(\n    SECRET_KEY=\"x\",\n    DATABASES={\"default\": {\"ENGINE\": \"django.db.backends.sqlite3\", \"NAME\": \":memory:\"}},\n    INSTALLED_APPS=[\n        \"django.contrib.contenttypes\",\n        \"django.contrib.auth\",\n        \"django.contrib.admin\",\n    ],\n    MIDDLEWARE=[],\n    DEFAULT_AUTO_FIELD=\"django.db.models.AutoField\",\n)\n\nimport django\ndjango.setup()\n\nfrom django.contrib.auth.models import User\nfrom django.contrib.admin.options import ModelAdmin\nfrom django.contrib.admin.sites import AdminSite\n\nclass UserAdmin(ModelAdmin):\n    search_fields = (\"username\", \"groups__name\")\n\nma = UserAdmin(User, AdminSite())\nqs, may_dup = ma.get_search_results(None, User.objects.all(), \"alpha beta gamma delta\")\nsql = str(qs.query)\nprint(\"may_have_duplicates:\", may_dup)\nprint(\"JOIN count:\", sql.upper().count(\" JOIN \"))\nprint(sql)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481321,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 12268,
+            "completion_tokens": 314,
+            "total_tokens": 12582,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 32,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 12032
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0029666000000000002
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nmay_have_duplicates: False\nJOIN count: 8\nSELECT \"auth_user\".\"id\", \"auth_user\".\"password\", \"auth_user\".\"last_login\", \"auth_user\".\"is_superuser\", \"auth_user\".\"username\", \"auth_user\".\"first_name\", \"auth_user\".\"last_name\", \"auth_user\".\"email\", \"auth_user\".\"is_staff\", \"auth_user\".\"is_active\", \"auth_user\".\"date_joined\" FROM \"auth_user\" WHERE (\"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %alpha% ESCAPE '\\' OR U2.\"name\" LIKE %alpha% ESCAPE '\\')) AND \"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %beta% ESCAPE '\\' OR U2.\"name\" LIKE %beta% ESCAPE '\\')) AND \"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %gamma% ESCAPE '\\' OR U2.\"name\" LIKE %gamma% ESCAPE '\\')) AND \"auth_user\".\"id\" IN (SELECT U0.\"id\" FROM \"auth_user\" U0 LEFT OUTER JOIN \"auth_user_groups\" U1 ON (U0.\"id\" = U1.\"user_id\") LEFT OUTER JOIN \"auth_group\" U2 ON (U1.\"group_id\" = U2.\"id\") WHERE (U0.\"username\" LIKE %delta% ESCAPE '\\' OR U2.\"name\" LIKE %delta% ESCAPE '\\')))\n</output>",
+      "timestamp": 1765481325.4180667
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The core logic looks correct, but there\u2019s a style issue: the `inner_qs = ...` line is too long for Django\u2019s typical line-length conventions. I\u2019ll refactor that assignment into a parenthesized multi-line expression to keep the codebase consistent and readable, without changing behavior.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = '                    inner_qs = base_queryset.filter(or_queries).order_by().values_list(\\'pk\\', flat=True)\\n'\nnew = \"\"\"                    inner_qs = (\n                        base_queryset.filter(or_queries)\n                        .order_by()\n                        .values_list('pk', flat=True)\n                    )\n\"\"\"\nif old not in text:\n    raise SystemExit(\"Target long line not found; aborting.\")\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Wrapped long line in\", path)\nPY\n```",
+      "timestamp": 1765481378.9034219,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-ClgdBxnmFbwfoXMlAen3sGEeNBQcV",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The core logic looks correct, but there\u2019s a style issue: the `inner_qs = ...` line is too long for Django\u2019s typical line-length conventions. I\u2019ll refactor that assignment into a parenthesized multi-line expression to keep the codebase consistent and readable, without changing behavior.\n\n```bash\ncd /testbed && python - <<'PY'\nfrom pathlib import Path\npath = Path(\"django/contrib/admin/options.py\")\ntext = path.read_text(encoding=\"utf-8\")\n\nold = '                    inner_qs = base_queryset.filter(or_queries).order_by().values_list(\\'pk\\', flat=True)\\n'\nnew = \"\"\"                    inner_qs = (\n                        base_queryset.filter(or_queries)\n                        .order_by()\n                        .values_list('pk', flat=True)\n                    )\n\"\"\"\nif old not in text:\n    raise SystemExit(\"Target long line not found; aborting.\")\npath.write_text(text.replace(old, new), encoding=\"utf-8\")\nprint(\"Wrapped long line in\", path)\nPY\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481325,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 13055,
+            "completion_tokens": 3147,
+            "total_tokens": 16202,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2924,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 11648
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.04543665
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nWrapped long line in django/contrib/admin/options.py\n</output>",
+      "timestamp": 1765481379.0653973
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: After the formatting edit, I\u2019ll quickly compile the module again to ensure no syntax errors were introduced and that indentation is valid.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+      "timestamp": 1765481380.3864563,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clge39mznvnGki35JCg0YqPADG1dZ",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: After the formatting edit, I\u2019ll quickly compile the module again to ensure no syntax errors were introduced and that indentation is valid.\n\n```bash\ncd /testbed && python -m py_compile django/contrib/admin/options.py\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481379,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 13305,
+            "completion_tokens": 53,
+            "total_tokens": 13358,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 11904
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.005276949999999999
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>",
+      "timestamp": 1765481380.5729473
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I should view the final modified block to ensure readability and correct structure before preparing the final diff for submission.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1028,1068p'\n```",
+      "timestamp": 1765481382.1481767,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clge4QGiXxk6zQfQLcByXgBAAElsU",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I should view the final modified block to ensure readability and correct structure before preparing the final diff for submission.\n\n```bash\ncd /testbed && nl -ba django/contrib/admin/options.py | sed -n '1028,1068p'\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481380,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 13380,
+            "completion_tokens": 58,
+            "total_tokens": 13438,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 13184
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0034621999999999995
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n  1028\t\n  1029\t        may_have_duplicates = False\n  1030\t        search_fields = self.get_search_fields(request)\n  1031\t        if search_fields and search_term:\n  1032\t            orm_lookups = [construct_search(str(search_field))\n  1033\t                           for search_field in search_fields]\n  1034\t            bits = []\n  1035\t            for bit in smart_split(search_term):\n  1036\t                if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n  1037\t                    bit = unescape_string_literal(bit)\n  1038\t                bits.append(bit)\n  1039\t\n  1040\t            may_have_duplicates |= any(\n  1041\t                lookup_spawns_duplicates(self.opts, search_spec)\n  1042\t                for search_spec in orm_lookups\n  1043\t            )\n  1044\t\n  1045\t            # Avoid generating a JOIN per search term for multi-valued relations\n  1046\t            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n  1047\t            if may_have_duplicates and len(bits) > 1:\n  1048\t                base_queryset = queryset\n  1049\t                for bit in bits:\n  1050\t                    or_queries = models.Q(\n  1051\t                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1052\t                        _connector=models.Q.OR,\n  1053\t                    )\n  1054\t                    inner_qs = (\n  1055\t                        base_queryset.filter(or_queries)\n  1056\t                        .order_by()\n  1057\t                        .values_list('pk', flat=True)\n  1058\t                    )\n  1059\t                    queryset = queryset.filter(pk__in=inner_qs)\n  1060\t                may_have_duplicates = False\n  1061\t            else:\n  1062\t                for bit in bits:\n  1063\t                    or_queries = models.Q(\n  1064\t                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n  1065\t                        _connector=models.Q.OR,\n  1066\t                    )\n  1067\t                    queryset = queryset.filter(or_queries)\n  1068\t        return queryset, may_have_duplicates\n</output>",
+      "timestamp": 1765481382.2975252
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I should review the current changes as a git diff to ensure only the intended non-test source file was modified and that the patch cleanly addresses the admin search JOIN explosion issue without unrelated edits. Then I can submit.\n\n```bash\ncd /testbed && git diff\n```",
+      "timestamp": 1765481434.3923533,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clge6UfYglTO8fMnfNl1BNH5DPhyd",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: I should review the current changes as a git diff to ensure only the intended non-test source file was modified and that the patch cleanly addresses the admin search JOIN explosion issue without unrelated edits. Then I can submit.\n\n```bash\ncd /testbed && git diff\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481382,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 13950,
+            "completion_tokens": 2406,
+            "total_tokens": 16356,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 2338,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 13312
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.0361781
+      }
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndiff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py\nindex 66f3396a6b..1d7b677b47 100644\n--- a/django/contrib/admin/options.py\n+++ b/django/contrib/admin/options.py\n@@ -1031,18 +1031,40 @@ class ModelAdmin(BaseModelAdmin):\n         if search_fields and search_term:\n             orm_lookups = [construct_search(str(search_field))\n                            for search_field in search_fields]\n+            bits = []\n             for bit in smart_split(search_term):\n                 if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                     bit = unescape_string_literal(bit)\n-                or_queries = models.Q(\n-                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n-                    _connector=models.Q.OR,\n-                )\n-                queryset = queryset.filter(or_queries)\n+                bits.append(bit)\n+\n             may_have_duplicates |= any(\n                 lookup_spawns_duplicates(self.opts, search_spec)\n                 for search_spec in orm_lookups\n             )\n+\n+            # Avoid generating a JOIN per search term for multi-valued relations\n+            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n+            if may_have_duplicates and len(bits) > 1:\n+                base_queryset = queryset\n+                for bit in bits:\n+                    or_queries = models.Q(\n+                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n+                        _connector=models.Q.OR,\n+                    )\n+                    inner_qs = (\n+                        base_queryset.filter(or_queries)\n+                        .order_by()\n+                        .values_list('pk', flat=True)\n+                    )\n+                    queryset = queryset.filter(pk__in=inner_qs)\n+                may_have_duplicates = False\n+            else:\n+                for bit in bits:\n+                    or_queries = models.Q(\n+                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n+                        _connector=models.Q.OR,\n+                    )\n+                    queryset = queryset.filter(or_queries)\n         return queryset, may_have_duplicates\n \n     def get_preserved_filters(self, request):\n</output>",
+      "timestamp": 1765481438.8860164
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: The diff shows only the intended change in `ModelAdmin.get_search_results()`. Next I\u2019ll stage all changes and output the cached diff for final submission as required.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cd /testbed && git add -A && git diff --cached\n```",
+      "timestamp": 1765481451.0138814,
+      "extra": {
+        "response": {
+          "id": "chatcmpl-Clgf1JJ8Zvp4FTvz7PYGsu94ORP2k",
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "THOUGHT: The diff shows only the intended change in `ModelAdmin.get_search_results()`. Next I\u2019ll stage all changes and output the cached diff for final submission as required.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cd /testbed && git add -A && git diff --cached\n```",
+                "role": "assistant",
+                "function_call": null,
+                "tool_calls": null,
+                "refusal": null,
+                "audio": null,
+                "annotations": []
+              }
+            }
+          ],
+          "created": 1765481439,
+          "model": "gpt-5.2-2025-12-11",
+          "object": "chat.completion",
+          "system_fingerprint": null,
+          "usage": {
+            "prompt_tokens": 14501,
+            "completion_tokens": 68,
+            "total_tokens": 14569,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cached_tokens": 0
+            }
+          },
+          "service_tier": "default"
+        },
+        "cost": 0.02632875
+      }
+    },
+    {
+      "role": "user",
+      "content": "diff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py\nindex 66f3396a6b..1d7b677b47 100644\n--- a/django/contrib/admin/options.py\n+++ b/django/contrib/admin/options.py\n@@ -1031,18 +1031,40 @@ class ModelAdmin(BaseModelAdmin):\n         if search_fields and search_term:\n             orm_lookups = [construct_search(str(search_field))\n                            for search_field in search_fields]\n+            bits = []\n             for bit in smart_split(search_term):\n                 if bit.startswith(('\"', \"'\")) and bit[0] == bit[-1]:\n                     bit = unescape_string_literal(bit)\n-                or_queries = models.Q(\n-                    *((orm_lookup, bit) for orm_lookup in orm_lookups),\n-                    _connector=models.Q.OR,\n-                )\n-                queryset = queryset.filter(or_queries)\n+                bits.append(bit)\n+\n             may_have_duplicates |= any(\n                 lookup_spawns_duplicates(self.opts, search_spec)\n                 for search_spec in orm_lookups\n             )\n+\n+            # Avoid generating a JOIN per search term for multi-valued relations\n+            # (reverse FKs, M2Ms). Use a semi-join via subqueries instead.\n+            if may_have_duplicates and len(bits) > 1:\n+                base_queryset = queryset\n+                for bit in bits:\n+                    or_queries = models.Q(\n+                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n+                        _connector=models.Q.OR,\n+                    )\n+                    inner_qs = (\n+                        base_queryset.filter(or_queries)\n+                        .order_by()\n+                        .values_list('pk', flat=True)\n+                    )\n+                    queryset = queryset.filter(pk__in=inner_qs)\n+                may_have_duplicates = False\n+            else:\n+                for bit in bits:\n+                    or_queries = models.Q(\n+                        *((orm_lookup, bit) for orm_lookup in orm_lookups),\n+                        _connector=models.Q.OR,\n+                    )\n+                    queryset = queryset.filter(or_queries)\n         return queryset, may_have_duplicates\n \n     def get_preserved_filters(self, request):\n",
+      "timestamp": 1765481452.9914982
+    }
+  ],
+  "trajectory_format": "mini-swe-agent-1",
+  "instance_id": "django__django-15022"
+}

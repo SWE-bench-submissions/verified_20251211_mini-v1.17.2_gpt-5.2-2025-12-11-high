@@ -1,0 +1,109 @@
+diff --git a/sphinx/ext/autodoc/importer.py b/sphinx/ext/autodoc/importer.py
+index 1a8ea0973..f1f1729f2 100644
+--- a/sphinx/ext/autodoc/importer.py
++++ b/sphinx/ext/autodoc/importer.py
+@@ -18,7 +18,7 @@ from sphinx.ext.autodoc.mock import ismock, undecorate
+ from sphinx.pycode import ModuleAnalyzer, PycodeError
+ from sphinx.util import logging
+ from sphinx.util.inspect import (getannotations, getmro, getslots, isclass, isenumclass,
+-                                 safe_getattr)
++                                 isproperty, safe_getattr)
+ 
+ if False:
+     # For type annotation
+@@ -107,7 +107,24 @@ def import_object(modname: str, objpath: List[str], objtype: str = '',
+             parent = obj
+             logger.debug('[autodoc] getattr(_, %r)', attrname)
+             mangled_name = mangle(obj, attrname)
+-            obj = attrgetter(obj, mangled_name)
++
++            # Since Python 3.9, classmethod() can wrap other descriptors such as
++            # property().  Accessing such an attribute via getattr() evaluates the
++            # descriptor and returns its value, making it impossible to extract
++            # the docstring.  Prefer the wrapped property object in this case.
++            if isclass(obj):
++                static = None
++                for basecls in getattr(obj, '__mro__', (obj,)):
++                    if mangled_name in getattr(basecls, '__dict__', {}):
++                        static = basecls.__dict__[mangled_name]
++                        break
++
++                if isinstance(static, classmethod) and isproperty(static.__func__):
++                    obj = static.__func__
++                else:
++                    obj = attrgetter(obj, mangled_name)
++            else:
++                obj = attrgetter(obj, mangled_name)
+ 
+             try:
+                 logger.debug('[autodoc] => %r', obj)
+@@ -274,14 +291,31 @@ def get_class_members(subject: Any, objpath: List[str], attrgetter: Callable
+     # other members
+     for name in dir(subject):
+         try:
+-            value = attrgetter(subject, name)
+-            if ismock(value):
+-                value = undecorate(value)
++            # Since Python 3.9, classmethod() can wrap other descriptors such as
++            # property().  Accessing such an attribute via getattr() evaluates the
++            # descriptor (returning its value), so we need to keep the wrapped
++            # property object to be able to extract its docstring.
++            static_value = None
++            defining_cls = None
++            for cls in getmro(subject):
++                if name in getattr(cls, '__dict__', {}):
++                    static_value = cls.__dict__[name]
++                    defining_cls = cls
++                    break
++
++            if isinstance(static_value, classmethod) and isproperty(static_value.__func__):
++                value = static_value.__func__
++            else:
++                value = attrgetter(subject, name)
++                if ismock(value):
++                    value = undecorate(value)
+ 
+             unmangled = unmangle(subject, name)
+             if unmangled and unmangled not in members:
+                 if name in obj_dict:
+                     members[unmangled] = ObjectMember(unmangled, value, class_=subject)
++                elif isinstance(static_value, classmethod) and isproperty(static_value.__func__):
++                    members[unmangled] = ObjectMember(unmangled, value, class_=defining_cls)
+                 else:
+                     members[unmangled] = ObjectMember(unmangled, value)
+         except AttributeError:
+diff --git a/sphinx/ext/autosummary/__init__.py b/sphinx/ext/autosummary/__init__.py
+index 3d51beaa5..d4da8afcf 100644
+--- a/sphinx/ext/autosummary/__init__.py
++++ b/sphinx/ext/autosummary/__init__.py
+@@ -85,6 +85,7 @@ from sphinx.project import Project
+ from sphinx.pycode import ModuleAnalyzer, PycodeError
+ from sphinx.registry import SphinxComponentRegistry
+ from sphinx.util import logging, rst
++from sphinx.util.inspect import isproperty
+ from sphinx.util.docutils import (NullReporter, SphinxDirective, SphinxRole, new_document,
+                                   switch_source_input)
+ from sphinx.util.matching import Matcher
+@@ -665,6 +666,22 @@ def _import_by_name(name: str) -> Tuple[Any, Any, str]:
+             obj = sys.modules[modname]
+             for obj_name in name_parts[last_j:]:
+                 parent = obj
++
++                # Since Python 3.9, classmethod() can wrap other descriptors such as
++                # property().  Accessing such an attribute via getattr() evaluates the
++                # descriptor and returns its value, making it impossible to extract
++                # the docstring.  Prefer the wrapped property object in this case.
++                if inspect.isclass(obj):
++                    static = None
++                    for basecls in getattr(obj, '__mro__', (obj,)):
++                        if obj_name in getattr(basecls, '__dict__', {}):
++                            static = basecls.__dict__[obj_name]
++                            break
++
++                    if isinstance(static, classmethod) and isproperty(static.__func__):
++                        obj = static.__func__
++                        continue
++
+                 obj = getattr(obj, obj_name)
+             return obj, parent, modname
+         else:

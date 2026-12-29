@@ -1,0 +1,28 @@
+diff --git a/django/core/cache/backends/db.py b/django/core/cache/backends/db.py
+index 33c79c5a14..c6dd0fca3f 100644
+--- a/django/core/cache/backends/db.py
++++ b/django/core/cache/backends/db.py
+@@ -267,9 +267,20 @@ class DatabaseCache(BaseDatabaseCache):
+                 cursor.execute(
+                     connection.ops.cache_key_culling_sql() % table,
+                     [cull_num])
+-                cursor.execute("DELETE FROM %s "
+-                               "WHERE cache_key < %%s" % table,
+-                               [cursor.fetchone()[0]])
++                # The culling query can return no rows if the cache table is
++                # modified concurrently (e.g. keys deleted between the COUNT()
++                # and the cutoff SELECT).
++                cutoff_key = cursor.fetchone()
++                if cutoff_key is None:
++                    # With cull_frequency == 1, cull_num == num and the cutoff
++                    # query returns no results. In this case, clear the table.
++                    if cull_num >= num:
++                        cursor.execute("DELETE FROM %s" % table)
++                    return
++                cursor.execute(
++                    "DELETE FROM %s WHERE cache_key < %%s" % table,
++                    [cutoff_key[0]],
++                )
+ 
+     def clear(self):
+         db = router.db_for_write(self.cache_model_class)

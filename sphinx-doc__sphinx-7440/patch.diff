@@ -1,0 +1,101 @@
+diff --git a/sphinx/addnodes.py b/sphinx/addnodes.py
+index 847a6d715..c0337c705 100644
+--- a/sphinx/addnodes.py
++++ b/sphinx/addnodes.py
+@@ -375,7 +375,7 @@ def setup(app: "Sphinx") -> Dict[str, Any]:
+     app.add_node(start_of_file)
+     app.add_node(highlightlang)
+     app.add_node(tabular_col_spec)
+-    app.add_node(meta)
++    app.add_node(meta, override=True)
+     app.add_node(pending_xref)
+     app.add_node(number_reference)
+     app.add_node(download_reference)
+diff --git a/sphinx/domains/std.py b/sphinx/domains/std.py
+index d820cfe5c..d48810ca6 100644
+--- a/sphinx/domains/std.py
++++ b/sphinx/domains/std.py
+@@ -305,7 +305,7 @@ def make_glossary_term(env: "BuildEnvironment", textnodes: Iterable[Node], index
+         term['ids'].append(node_id)
+ 
+     std = cast(StandardDomain, env.get_domain('std'))
+-    std.note_object('term', termtext.lower(), node_id, location=term)
++    std.note_object('term', termtext, node_id, location=term)
+ 
+     # add an index entry too
+     indexnode = addnodes.index()
+@@ -565,7 +565,7 @@ class StandardDomain(Domain):
+         # links to tokens in grammar productions
+         'token':   TokenXRefRole(),
+         # links to terms in glossary
+-        'term':    XRefRole(lowercase=True, innernodeclass=nodes.inline,
++        'term':    XRefRole(lowercase=False, innernodeclass=nodes.inline,
+                             warn_dangling=True),
+         # links to headings or arbitrary labels
+         'ref':     XRefRole(lowercase=True, innernodeclass=nodes.inline,
+@@ -784,6 +784,8 @@ class StandardDomain(Domain):
+             resolver = self._resolve_doc_xref
+         elif typ == 'option':
+             resolver = self._resolve_option_xref
++        elif typ == 'term':
++            resolver = self._resolve_term_xref
+         elif typ == 'citation':
+             warnings.warn('pending_xref(domain=std, type=citation) is deprecated: %r' % node,
+                           RemovedInSphinx40Warning)
+@@ -923,6 +925,37 @@ class StandardDomain(Domain):
+         return make_refnode(builder, fromdocname, docname,
+                             labelid, contnode)
+ 
++    def _lookup_term(self, target: str) -> Optional[Tuple[str, str]]:
++        # Glossary terms are stored case-sensitively, but for backwards compatibility
++        # we also support case-insensitive lookup when it is unambiguous.
++        if ('term', target) in self.objects:
++            return self.objects['term', target]
++
++        ltarget = target.lower()
++        found: Optional[Tuple[str, str]] = None
++        for (objtype, name), info in self.objects.items():
++            if objtype != 'term':
++                continue
++            if name.lower() == ltarget:
++                if found is None:
++                    found = info
++                else:
++                    # Ambiguous: multiple terms match case-insensitively.
++                    return None
++
++        return found
++
++    def _resolve_term_xref(self, env: "BuildEnvironment", fromdocname: str,
++                           builder: "Builder", typ: str, target: str,
++                           node: pending_xref, contnode: Element) -> Element:
++        found = self._lookup_term(target)
++        if not found:
++            return None
++
++        docname, labelid = found
++        return make_refnode(builder, fromdocname, docname, labelid, contnode)
++
++
+     def _resolve_obj_xref(self, env: "BuildEnvironment", fromdocname: str,
+                           builder: "Builder", typ: str, target: str,
+                           node: pending_xref, contnode: Element) -> Element:
+@@ -951,9 +984,16 @@ class StandardDomain(Domain):
+                 results.append(('std:' + role, res))
+         # all others
+         for objtype in self.object_types:
+-            key = (objtype, target)
+             if objtype == 'term':
+-                key = (objtype, ltarget)
++                found = self._lookup_term(target)
++                if found:
++                    docname, labelid = found
++                    results.append(('std:' + self.role_for_objtype(objtype),
++                                    make_refnode(builder, fromdocname, docname,
++                                                 labelid, contnode)))
++                continue
++
++            key = (objtype, target)
+             if key in self.objects:
+                 docname, labelid = self.objects[key]
+                 results.append(('std:' + self.role_for_objtype(objtype),

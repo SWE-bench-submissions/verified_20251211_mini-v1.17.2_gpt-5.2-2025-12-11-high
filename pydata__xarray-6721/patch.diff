@@ -1,0 +1,58 @@
+diff --git a/xarray/core/common.py b/xarray/core/common.py
+index 3c328f42..082a38ee 100644
+--- a/xarray/core/common.py
++++ b/xarray/core/common.py
+@@ -2023,14 +2023,16 @@ def get_chunksizes(
+ 
+     chunks: dict[Any, tuple[int, ...]] = {}
+     for v in variables:
+-        if hasattr(v.data, "chunks"):
+-            for dim, c in v.chunksizes.items():
+-                if dim in chunks and c != chunks[dim]:
+-                    raise ValueError(
+-                        f"Object has inconsistent chunks along dimension {dim}. "
+-                        "This can be fixed by calling unify_chunks()."
+-                    )
+-                chunks[dim] = c
++        # Avoid accessing `v.data`/`v.values` here: for some backend arrays (e.g. zarr),
++        # doing so may trigger materialization. `v.chunksizes` is implemented to be
++        # safe and only returns chunking information for dask-backed arrays.
++        for dim, c in v.chunksizes.items():
++            if dim in chunks and c != chunks[dim]:
++                raise ValueError(
++                    f"Object has inconsistent chunks along dimension {dim}. "
++                    "This can be fixed by calling unify_chunks()."
++                )
++            chunks[dim] = c
+     return Frozen(chunks)
+ 
+ 
+diff --git a/xarray/core/variable.py b/xarray/core/variable.py
+index 2d115ff0..02faf984 100644
+--- a/xarray/core/variable.py
++++ b/xarray/core/variable.py
+@@ -996,7 +996,9 @@ class Variable(AbstractArray, NdimSizeLenMixin, VariableArithmetic):
+         Variable.chunksizes
+         xarray.unify_chunks
+         """
+-        return getattr(self._data, "chunks", None)
++        if is_duck_dask_array(self._data):
++            return self._data.chunks
++        return None
+ 
+     @property
+     def chunksizes(self) -> Mapping[Any, tuple[int, ...]]:
+@@ -1014,10 +1016,9 @@ class Variable(AbstractArray, NdimSizeLenMixin, VariableArithmetic):
+         Variable.chunks
+         xarray.unify_chunks
+         """
+-        if hasattr(self._data, "chunks"):
+-            return Frozen({dim: c for dim, c in zip(self.dims, self.data.chunks)})
+-        else:
+-            return {}
++        if is_duck_dask_array(self._data):
++            return Frozen({dim: c for dim, c in zip(self.dims, self._data.chunks)})
++        return {}
+ 
+     _array_counter = itertools.count()
+ 

@@ -1,0 +1,138 @@
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index 967a91fdc8..fcc1bef4b5 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -215,6 +215,80 @@ class CreateModel(ModelOperation):
+                     managers=self.managers,
+                 ),
+             ]
++
++        elif (
++            isinstance(operation, AddIndex)
++            and self.name_lower == operation.model_name_lower
++            and not operation.index.expressions
++        ):
++            # AddIndex operations are emitted separately by the autodetector,
++            # even for local fields. If the indexed fields already exist on the
++            # model at creation time, fold the index into CreateModel.options
++            # to reduce standalone AddIndex operations.
++            field_names = {name for name, _ in self.fields}
++            index_field_names = {
++                field[1:] if field.startswith("-") else field
++                for field in operation.index.fields
++            }
++            if index_field_names.issubset(field_names):
++                options = {**self.options}
++                indexes = list(options.get("indexes", []))
++                # Replace any existing index with the same name.
++                indexes = [idx for idx in indexes if idx.name != operation.index.name]
++                options["indexes"] = [*indexes, operation.index]
++                return [
++                    CreateModel(
++                        self.name,
++                        fields=self.fields,
++                        options=options,
++                        bases=self.bases,
++                        managers=self.managers,
++                    ),
++                ]
++        elif (
++            isinstance(operation, RemoveIndex)
++            and self.name_lower == operation.model_name_lower
++        ):
++            options = {**self.options}
++            indexes = list(options.get("indexes", []))
++            new_indexes = [idx for idx in indexes if idx.name != operation.name]
++            if len(new_indexes) != len(indexes):
++                options["indexes"] = new_indexes
++                return [
++                    CreateModel(
++                        self.name,
++                        fields=self.fields,
++                        options=options,
++                        bases=self.bases,
++                        managers=self.managers,
++                    ),
++                ]
++        elif (
++            isinstance(operation, RenameIndex)
++            and self.name_lower == operation.model_name_lower
++            and operation.old_name
++        ):
++            options = {**self.options}
++            indexes = list(options.get("indexes", []))
++            renamed = False
++            new_indexes = []
++            for idx in indexes:
++                if idx.name.lower() == operation.old_name_lower:
++                    idx = idx.clone()
++                    idx.name = operation.new_name
++                    renamed = True
++                new_indexes.append(idx)
++            if renamed:
++                options["indexes"] = new_indexes
++                return [
++                    CreateModel(
++                        self.name,
++                        fields=self.fields,
++                        options=options,
++                        bases=self.bases,
++                        managers=self.managers,
++                    ),
++                ]
+         elif (
+             isinstance(operation, FieldOperation)
+             and self.name_lower == operation.model_name_lower
+@@ -807,6 +881,21 @@ class IndexOperation(Operation):
+     def model_name_lower(self):
+         return self.model_name.lower()
+ 
++    def references_model(self, name, app_label):
++        return name.lower() == self.model_name_lower
++
++    def reduce(self, operation, app_label):
++        # If the whole model is deleted afterwards, any index/constraint
++        # operations on it are redundant.
++        if (
++            isinstance(operation, DeleteModel)
++            and self.model_name_lower == operation.name_lower
++        ):
++            return [operation]
++        return super().reduce(operation, app_label) or not operation.references_model(
++            self.model_name, app_label
++        )
++
+ 
+ class AddIndex(IndexOperation):
+     """Add an index on a model."""
+@@ -861,6 +950,30 @@ class AddIndex(IndexOperation):
+     def migration_name_fragment(self):
+         return "%s_%s" % (self.model_name_lower, self.index.name.lower())
+ 
++    def reduce(self, operation, app_label):
++        if (
++            isinstance(operation, RemoveIndex)
++            and self.model_name_lower == operation.model_name_lower
++            and self.index.name == operation.name
++        ):
++            return []
++        if (
++            isinstance(operation, AddIndex)
++            and self.model_name_lower == operation.model_name_lower
++            and self.index.name == operation.index.name
++        ):
++            return [operation]
++        if (
++            isinstance(operation, RenameIndex)
++            and self.model_name_lower == operation.model_name_lower
++            and operation.old_name
++            and self.index.name.lower() == operation.old_name_lower
++        ):
++            index = self.index.clone()
++            index.name = operation.new_name
++            return [AddIndex(self.model_name, index=index)]
++        return super().reduce(operation, app_label)
++
+ 
+ class RemoveIndex(IndexOperation):
+     """Remove an index from a model."""

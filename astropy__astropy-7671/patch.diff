@@ -1,0 +1,107 @@
+diff --git a/astropy/utils/introspection.py b/astropy/utils/introspection.py
+index 3e784f9fc3..6f2eefdcd7 100644
+--- a/astropy/utils/introspection.py
++++ b/astropy/utils/introspection.py
+@@ -8,6 +8,18 @@ import types
+ import importlib
+ from distutils.version import LooseVersion
+ 
++try:
++    # ``LooseVersion`` has known issues comparing mixed int/str segments
++    # (e.g., '1.14.3' vs '1.14dev'; https://bugs.python.org/issue30272).
++    # Prefer robust, PEP 440-compliant version parsing when available.
++    from packaging.version import parse as _version_parse
++except ImportError:  # pragma: no cover
++    try:
++        # Fall back to setuptools' version parser if available.
++        from pkg_resources import parse_version as _version_parse
++    except ImportError:  # pragma: no cover
++        _version_parse = None
++
+ 
+ __all__ = ['resolve_name', 'minversion', 'find_current_module',
+            'isinstancemethod']
+@@ -87,6 +99,50 @@ def resolve_name(name, *additional_parts):
+ 
+     return ret
+ 
++# Ordering for fallback version comparisons when neither ``packaging`` nor
++# ``pkg_resources`` are available.  This is not a complete PEP 440
++# implementation, but it avoids the ``LooseVersion`` TypeError and ensures
++# sensible ordering for common pre/dev/post tags.
++_PRE_TAGS = {
++    'dev': 0,
++    'a': 1, 'alpha': 1,
++    'b': 2, 'beta': 2,
++    'rc': 3, 'c': 3, 'pre': 3, 'preview': 3,
++}
++_POST_TAGS = {'post', 'rev', 'r'}
++
++
++def _fallback_version_key(v):
++    """Create a comparison key for a version string.
++
++    Uses ``LooseVersion`` for tokenization but assigns explicit ordering to
++    avoid mixed-type comparisons and to handle common dev/pre/post tags.
++    """
++    parts = LooseVersion(v).version
++    key = []
++    for part in parts:
++        if isinstance(part, int):
++            key.append((1, part, ''))
++        else:
++            s = str(part).lower()
++            if s in _POST_TAGS:
++                key.append((2, 0, s))
++            else:
++                key.append((0, _PRE_TAGS.get(s, 4), s))
++    return key
++
++
++def _fallback_cmp(v1, v2):
++    k1 = _fallback_version_key(v1)
++    k2 = _fallback_version_key(v2)
++    n = max(len(k1), len(k2))
++    pad = (1, 0, '')
++    if len(k1) < n:
++        k1 = k1 + [pad] * (n - len(k1))
++    if len(k2) < n:
++        k2 = k2 + [pad] * (n - len(k2))
++    return k1, k2
++
+ 
+ def minversion(module, version, inclusive=True, version_path='__version__'):
+     """
+@@ -139,10 +195,30 @@ def minversion(module, version, inclusive=True, version_path='__version__'):
+     else:
+         have_version = resolve_name(module.__name__, version_path)
+ 
++    # Ensure we compare string versions (some packages may expose tuples)
++    if isinstance(have_version, tuple):
++        have_version = '.'.join(str(x) for x in have_version)
++    else:
++        have_version = str(have_version)
++    version = str(version)
++
++    # Prefer PEP 440-compliant comparison if available.
++    if _version_parse is not None:
++        try:
++            if inclusive:
++                return _version_parse(have_version) >= _version_parse(version)
++            else:
++                return _version_parse(have_version) > _version_parse(version)
++        except Exception:
++            # Fall back to LooseVersion below if parsing fails for any reason.
++            pass
++
++    # Final fallback: compare using a safe key derived from LooseVersion.
++    k_have, k_req = _fallback_cmp(have_version, version)
+     if inclusive:
+-        return LooseVersion(have_version) >= LooseVersion(version)
++        return k_have >= k_req
+     else:
+-        return LooseVersion(have_version) > LooseVersion(version)
++        return k_have > k_req
+ 
+ 
+ def find_current_module(depth=1, finddiff=False):

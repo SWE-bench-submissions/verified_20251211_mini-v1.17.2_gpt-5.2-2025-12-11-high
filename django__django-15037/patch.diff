@@ -1,0 +1,89 @@
+diff --git a/django/core/management/commands/inspectdb.py b/django/core/management/commands/inspectdb.py
+index f9b4bfb477..6a70c407c1 100644
+--- a/django/core/management/commands/inspectdb.py
++++ b/django/core/management/commands/inspectdb.py
+@@ -58,6 +58,49 @@ class Command(BaseCommand):
+             known_models = []
+             table_info = connection.introspection.get_table_list(cursor)
+ 
++            # Cache per-table introspection results used to resolve foreign keys
++            # that reference non-primary-key columns (e.g., UNIQUE columns).
++            relations_cache = {}
++            pk_column_cache = {}
++            column_to_field_name_cache = {}
++
++            def get_relations(table):
++                if table not in relations_cache:
++                    try:
++                        relations_cache[table] = connection.introspection.get_relations(cursor, table)
++                    except NotImplementedError:
++                        relations_cache[table] = {}
++                return relations_cache[table]
++
++            def get_primary_key_column(table):
++                if table not in pk_column_cache:
++                    try:
++                        pk_column_cache[table] = connection.introspection.get_primary_key_column(cursor, table)
++                    except NotImplementedError:
++                        pk_column_cache[table] = None
++                return pk_column_cache[table]
++
++            def get_column_to_field_name(table, column):
++                mapping = column_to_field_name_cache.get(table)
++                if mapping is None:
++                    try:
++                        relations = get_relations(table)
++                        description = connection.introspection.get_table_description(cursor, table)
++                    except Exception:
++                        column_to_field_name_cache[table] = {}
++                        return None
++                    used_column_names = []
++                    mapping = {}
++                    for row in description:
++                        col = row.name
++                        is_relation = col in relations
++                        att_name, _, _ = self.normalize_col_name(col, used_column_names, is_relation)
++                        used_column_names.append(att_name)
++                        mapping[col] = att_name
++                    column_to_field_name_cache[table] = mapping
++                return mapping.get(column)
++
++
+             # Determine types of tables and/or views to be introspected.
+             types = {'t'}
+             if options['include_partitions']:
+@@ -70,15 +113,12 @@ class Command(BaseCommand):
+                     if not table_name_filter(table_name):
+                         continue
+                 try:
+-                    try:
+-                        relations = connection.introspection.get_relations(cursor, table_name)
+-                    except NotImplementedError:
+-                        relations = {}
++                    relations = get_relations(table_name)
+                     try:
+                         constraints = connection.introspection.get_constraints(cursor, table_name)
+                     except NotImplementedError:
+                         constraints = {}
+-                    primary_key_column = connection.introspection.get_primary_key_column(cursor, table_name)
++                    primary_key_column = get_primary_key_column(table_name)
+                     unique_columns = [
+                         c['columns'][0] for c in constraints.values()
+                         if c['unique'] and len(c['columns']) == 1
+@@ -128,6 +168,16 @@ class Command(BaseCommand):
+                             field_type = '%s(%s' % (rel_type, rel_to)
+                         else:
+                             field_type = "%s('%s'" % (rel_type, rel_to)
++
++                        # If the foreign key doesn't reference the primary key
++                        # column, specify to_field so that the correct target
++                        # column is used.
++                        rel_to_table, rel_to_column = relations[column_name][1], relations[column_name][0]
++                        rel_to_pk = get_primary_key_column(rel_to_table)
++                        if rel_to_pk is not None and rel_to_column != rel_to_pk:
++                            to_field = get_column_to_field_name(rel_to_table, rel_to_column)
++                            if to_field is not None:
++                                extra_params['to_field'] = to_field
+                     else:
+                         # Calling `get_field_type` to get the field type string and any
+                         # additional parameters and notes.

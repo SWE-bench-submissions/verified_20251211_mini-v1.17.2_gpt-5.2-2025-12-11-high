@@ -1,0 +1,53 @@
+diff --git a/sphinx/util/inspect.py b/sphinx/util/inspect.py
+index 15f0d66e2..0c4dece0c 100644
+--- a/sphinx/util/inspect.py
++++ b/sphinx/util/inspect.py
+@@ -520,18 +520,30 @@ def signature_from_str(signature: str) -> inspect.Signature:
+     args = definition.args
+     params = []
+ 
+-    if hasattr(args, "posonlyargs"):
+-        for arg in args.posonlyargs:  # type: ignore
+-            annotation = ast_unparse(arg.annotation) or Parameter.empty
+-            params.append(Parameter(arg.arg, Parameter.POSITIONAL_ONLY,
+-                                    annotation=annotation))
+-
+-    for i, arg in enumerate(args.args):
+-        if len(args.args) - i <= len(args.defaults):
+-            default = ast_unparse(args.defaults[-len(args.args) + i])
++    posonlyargs = list(getattr(args, "posonlyargs", []))  # type: ignore[attr-defined]
++    normal_args = list(args.args)
++
++    # ``ast.arguments.defaults`` holds defaults for all positional parameters:
++    # ``posonlyargs + args`` (PEP-570).  Defaults are aligned to the end of that
++    # combined list.
++    positional = posonlyargs + normal_args
++    defaults = list(args.defaults)
++    defaults_offset = len(positional) - len(defaults)
++
++    def get_default(index: int):
++        if index >= defaults_offset:
++            return ast_unparse(defaults[index - defaults_offset]) or Parameter.empty
+         else:
+-            default = Parameter.empty
++            return Parameter.empty
+ 
++    for i, arg in enumerate(posonlyargs):
++        default = get_default(i)
++        annotation = ast_unparse(arg.annotation) or Parameter.empty
++        params.append(Parameter(arg.arg, Parameter.POSITIONAL_ONLY,
++                                default=default, annotation=annotation))
++
++    for i, arg in enumerate(normal_args):
++        default = get_default(len(posonlyargs) + i)
+         annotation = ast_unparse(arg.annotation) or Parameter.empty
+         params.append(Parameter(arg.arg, Parameter.POSITIONAL_OR_KEYWORD,
+                                 default=default, annotation=annotation))
+@@ -557,6 +569,7 @@ def signature_from_str(signature: str) -> inspect.Signature:
+     return inspect.Signature(params, return_annotation=return_annotation)
+ 
+ 
++
+ class Signature:
+     """The Signature object represents the call signature of a callable object and
+     its return annotation.

@@ -1,0 +1,37 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index ee45bb941e..568d3deaa7 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -1,4 +1,5 @@
+ import collections.abc
++import inspect
+ import copy
+ import datetime
+ import decimal
+@@ -763,8 +764,24 @@ class Field(RegisterLookupMixin):
+             if not getattr(cls, self.attname, None):
+                 setattr(cls, self.attname, self.descriptor_class(self))
+         if self.choices is not None:
+-            setattr(cls, 'get_%s_display' % self.name,
+-                    partialmethod(cls._get_FIELD_display, field=self))
++            method_name = 'get_%s_display' % self.name
++            # Only add get_FOO_display() if it wasn't defined by the user on
++            # this class. However, for fields inherited from abstract base
++            # classes, update an existing auto-generated partialmethod so it
++            # points at the copied field instance.
++            if method_name not in cls.__dict__:
++                try:
++                    existing = inspect.getattr_static(cls, method_name)
++                except AttributeError:
++                    existing = None
++                if existing is None or (
++                    isinstance(existing, partialmethod) and
++                    getattr(existing.func, '__name__', None) == '_get_FIELD_display'
++                ):
++                    setattr(
++                        cls, method_name,
++                        partialmethod(cls._get_FIELD_display, field=self)
++                    )
+ 
+     def get_filter_kwargs_for_object(self, obj):
+         """

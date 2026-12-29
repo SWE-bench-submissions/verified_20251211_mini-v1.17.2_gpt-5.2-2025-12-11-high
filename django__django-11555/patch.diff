@@ -1,0 +1,59 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index eaccc96d7d..a6d59cf0f7 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -5,7 +5,7 @@ from itertools import chain
+ 
+ from django.core.exceptions import EmptyResultSet, FieldError
+ from django.db.models.constants import LOOKUP_SEP
+-from django.db.models.expressions import OrderBy, Random, RawSQL, Ref, Value
++from django.db.models.expressions import F, OrderBy, Random, RawSQL, Ref, Value
+ from django.db.models.functions import Cast
+ from django.db.models.query_utils import QueryWrapper, select_related_descend
+ from django.db.models.sql.constants import (
+@@ -704,6 +704,45 @@ class SQLCompiler:
+         not be) and column name for ordering by the given 'name' parameter.
+         The 'name' is of the form 'field1__field2__...__fieldN'.
+         """
++        if hasattr(name, 'resolve_expression'):
++            # Related models' Meta.ordering may contain expressions. Resolve F()
++            # references against the join alias instead of the query's initial
++            # alias.
++            if isinstance(name, Value):
++                # output_field must be resolved for constants.
++                name = Cast(name, name.output_field)
++            order_by = name if isinstance(name, OrderBy) else name.asc()
++            order_by = order_by.copy()
++            if default_order == 'DESC':
++                order_by.reverse_ordering()
++
++            def resolve_expression(expr):
++                if isinstance(expr, F):
++                    pieces = expr.name.split(LOOKUP_SEP)
++                    _, targets, final_alias, joins, path, _, transform_function = self._setup_joins(
++                        pieces, opts, alias,
++                    )
++                    if len(targets) > 1:
++                        raise FieldError(
++                            "Referencing multicolumn fields with F() objects "
++                            "isn't supported"
++                        )
++                    targets, final_alias, _ = self.query.trim_joins(targets, joins, path)
++                    return transform_function(targets[0], final_alias)
++                if not hasattr(expr, 'get_source_expressions'):
++                    return expr
++                source_expressions = expr.get_source_expressions()
++                if not source_expressions:
++                    return expr
++                clone = expr.copy()
++                clone.set_source_expressions([
++                    resolve_expression(e) if e is not None else None
++                    for e in source_expressions
++                ])
++                return clone
++
++            return [(resolve_expression(order_by), False)]
++
+         name, order = get_order_dir(name, default_order)
+         descending = order == 'DESC'
+         pieces = name.split(LOOKUP_SEP)

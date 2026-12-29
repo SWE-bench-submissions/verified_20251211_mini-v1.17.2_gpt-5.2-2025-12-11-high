@@ -1,0 +1,70 @@
+diff --git a/sympy/parsing/sympy_parser.py b/sympy/parsing/sympy_parser.py
+index 52711d1324..371c8cf9ff 100644
+--- a/sympy/parsing/sympy_parser.py
++++ b/sympy/parsing/sympy_parser.py
+@@ -1110,6 +1110,16 @@ class EvaluateFalseTransformer(ast.NodeTransformer):
+         ast.BitAnd: 'And',
+         ast.BitXor: 'Not',
+     }
++
++    compare_operators = {
++        ast.Lt: 'Lt',
++        ast.LtE: 'Le',
++        ast.Gt: 'Gt',
++        ast.GtE: 'Ge',
++        ast.Eq: 'Eq',
++        ast.NotEq: 'Ne',
++    }
++
+     functions = (
+         'Abs', 'im', 're', 'sign', 'arg', 'conjugate',
+         'acos', 'acot', 'acsc', 'asec', 'asin', 'atan',
+@@ -1117,6 +1127,8 @@ class EvaluateFalseTransformer(ast.NodeTransformer):
+         'cos', 'cot', 'csc', 'sec', 'sin', 'tan',
+         'cosh', 'coth', 'csch', 'sech', 'sinh', 'tanh',
+         'exp', 'ln', 'log', 'sqrt', 'cbrt',
++        'Eq', 'Ne', 'Lt', 'Le', 'Gt', 'Ge',
++        'And', 'Or', 'Not',
+     )
+ 
+     def flatten(self, args, func):
+@@ -1186,6 +1198,39 @@ def visit_BinOp(self, node):
+             return new_node
+         return node
+ 
++    def visit_Compare(self, node):
++        # Transform Python comparisons into SymPy relationals so that they are
++        # not evaluated by Python to True/False when evaluate=False is used.
++        # Chained comparisons (e.g. a < b < c) are rewritten to And(a < b, b < c).
++        left = self.visit(node.left)
++        rels = []
++        for op, comp in zip(node.ops, node.comparators):
++            opcls = op.__class__
++            if opcls not in self.compare_operators:
++                # Fall back to default behavior for unsupported comparisons.
++                return self.generic_visit(node)
++            right = self.visit(comp)
++            sympy_class = self.compare_operators[opcls]
++            rels.append(ast.Call(
++                func=ast.Name(id=sympy_class, ctx=ast.Load()),
++                args=[left, right],
++                keywords=[ast.keyword(arg='evaluate', value=ast.NameConstant(value=False, ctx=ast.Load()))],
++                starargs=None,
++                kwargs=None
++            ))
++            left = right
++
++        if len(rels) == 1:
++            return rels[0]
++
++        return ast.Call(
++            func=ast.Name(id='And', ctx=ast.Load()),
++            args=rels,
++            keywords=[ast.keyword(arg='evaluate', value=ast.NameConstant(value=False, ctx=ast.Load()))],
++            starargs=None,
++            kwargs=None
++        )
++
+     def visit_Call(self, node):
+         new_node = self.generic_visit(node)
+         if isinstance(node.func, ast.Name) and node.func.id in self.functions:

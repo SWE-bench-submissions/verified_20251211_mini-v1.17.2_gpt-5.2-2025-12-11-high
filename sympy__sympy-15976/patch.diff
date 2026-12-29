@@ -1,0 +1,84 @@
+diff --git a/sympy/printing/mathml.py b/sympy/printing/mathml.py
+index 3f8b8d49e0..403994b844 100644
+--- a/sympy/printing/mathml.py
++++ b/sympy/printing/mathml.py
+@@ -520,6 +520,79 @@ def mathml_tag(self, e):
+         n = e.__class__.__name__
+         return n.lower()
+ 
++
++    def _normalize_mathml_presentation(self, node):
++        """Normalize presentation MathML DOM before serialization.
++
++        Some browsers (notably Safari) are strict about MathML validity.
++        In particular, token elements like <mi> must not wrap layout elements
++        like <msub>/<msup>/<msubsup>. The printer historically produced:
++
++            <mi><msub>...</msub></mi>
++
++        This method unwraps such cases, yielding valid MathML:
++
++            <msub>...</msub>
++
++        Any attributes on the wrapper <mi> (e.g. mathvariant="bold") are moved
++        onto the base <mi> inside the layout element when possible.
++        """
++        from xml.dom import Node
++
++        if node is None or node.nodeType != Node.ELEMENT_NODE:
++            return node
++
++        # Normalize children first
++        for child in list(node.childNodes):
++            if child.nodeType == Node.ELEMENT_NODE:
++                self._normalize_mathml_presentation(child)
++
++        if node.tagName != 'mi':
++            return node
++
++        element_children = [c for c in node.childNodes if c.nodeType == Node.ELEMENT_NODE]
++        text_children = [c for c in node.childNodes
++                         if c.nodeType == Node.TEXT_NODE and getattr(c, "data", "")]
++        if text_children or len(element_children) != 1:
++            return node
++
++        inner = element_children[0]
++        if inner.tagName not in ('msub', 'msup', 'msubsup'):
++            return node
++
++        wrapper_attrs = {}
++        if node.hasAttributes():
++            for i in range(node.attributes.length):
++                attr = node.attributes.item(i)
++                wrapper_attrs[attr.name] = attr.value
++
++        # Detach inner from wrapper before replacing.
++        node.removeChild(inner)
++
++        if wrapper_attrs:
++            base_mi = None
++            for c in inner.childNodes:
++                if c.nodeType == Node.ELEMENT_NODE and c.tagName == 'mi':
++                    base_mi = c
++                    break
++            if base_mi is not None:
++                for k, v in wrapper_attrs.items():
++                    base_mi.setAttribute(k, v)
++
++        parent = node.parentNode
++        if parent is None:
++            return inner
++        parent.replaceChild(inner, node)
++        return inner
++
++    def doprint(self, expr):
++        mathML = Printer._print(self, expr)
++        mathML = self._normalize_mathml_presentation(mathML)
++        unistr = mathML.toxml()
++        xmlbstr = unistr.encode('ascii', 'xmlcharrefreplace')
++        res = xmlbstr.decode()
++        return res
++
+     def _print_Mul(self, expr):
+ 
+         def multiply(expr, mrow):

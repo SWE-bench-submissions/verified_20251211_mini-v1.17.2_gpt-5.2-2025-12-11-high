@@ -1,0 +1,42 @@
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index b669a2c783..45dacb3e3c 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -115,6 +115,37 @@ def __init__(self, settings=None):
+         self.known_constants = dict(self._kc, **(settings or {}).get(
+             'user_constants', {}))
+ 
++    def parenthesize(self, item, level, strict=False):
++        """Parenthesize *item* if required.
++
++        Note: In this module ``Mod`` is printed using the infix ``%`` operator.
++        In Python, ``%`` shares precedence with ``*``/``/`` and is lower than
++        unary ``-``. Without extra parentheses, expressions like::
++
++            a*Mod(x, y)   ->  a*x % y      (parsed as (a*x) % y)
++            -Mod(x, y)    ->  -x % y       (parsed as (-x) % y)
++
++        can change meaning. We only apply the special handling when this
++        printer uses the inherited ``_print_Mod`` (i.e. when Mod is printed as
++        ``%``), so printers that override ``_print_Mod`` (e.g. NumPyPrinter)
++        are unaffected.
++        """
++        from sympy.core.mod import Mod
++        from .precedence import PRECEDENCE
++
++        item_prec = precedence(item)
++
++        # If Mod is printed as the infix `%` operator, treat it as low
++        # precedence so it gets parenthesized when embedded in Mul/unary-minus
++        # or as the base of Pow.
++        if (getattr(type(self), "_print_Mod", None) is AbstractPythonCodePrinter._print_Mod
++                and isinstance(item, Mod)):
++            item_prec = PRECEDENCE["Add"]
++
++        if (item_prec < level) or ((not strict) and item_prec <= level):
++            return "(%s)" % self._print(item)
++        return self._print(item)
++
+     def _declare_number_const(self, name, value):
+         return "%s = %s" % (name, value)
+ 

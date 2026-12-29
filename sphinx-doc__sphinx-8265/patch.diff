@@ -1,0 +1,58 @@
+diff --git a/sphinx/pycode/ast.py b/sphinx/pycode/ast.py
+index 9bafff11c..be564e328 100644
+--- a/sphinx/pycode/ast.py
++++ b/sphinx/pycode/ast.py
+@@ -151,7 +151,13 @@ class _UnparseVisitor(ast.NodeVisitor):
+         return "{" + ", ".join(items) + "}"
+ 
+     def visit_Index(self, node: ast.Index) -> str:
+-        return self.visit(node.value)
++        # In subscripts, tuples are rendered without surrounding parentheses:
++        #   a[1, 2]   (not a[(1, 2)])
++        # but keep a trailing comma for 1-element tuples: a[1,]
++        if isinstance(node.value, ast.Tuple):
++            return self._visit_tuple_elements(node.value.elts)
++        else:
++            return self.visit(node.value)
+ 
+     def visit_Lambda(self, node: ast.Lambda) -> str:
+         return "lambda %s: ..." % self.visit(node.args)
+@@ -166,16 +172,34 @@ class _UnparseVisitor(ast.NodeVisitor):
+         return "{" + ", ".join(self.visit(e) for e in node.elts) + "}"
+ 
+     def visit_Subscript(self, node: ast.Subscript) -> str:
+-        return "%s[%s]" % (self.visit(node.value), self.visit(node.slice))
++        # In subscripts, tuples are rendered without surrounding parentheses:
++        #   a[1, 2]   (not a[(1, 2)])
++        # but keep a trailing comma for 1-element tuples: a[1,]
++        if isinstance(node.slice, ast.Tuple):
++            slice_ = self._visit_tuple_elements(node.slice.elts)
++        else:
++            slice_ = self.visit(node.slice)
++        return "%s[%s]" % (self.visit(node.value), slice_)
+ 
+     def visit_UnaryOp(self, node: ast.UnaryOp) -> str:
+         return "%s %s" % (self.visit(node.op), self.visit(node.operand))
+ 
+-    def visit_Tuple(self, node: ast.Tuple) -> str:
+-        if node.elts:
+-            return ", ".join(self.visit(e) for e in node.elts)
++    def _visit_tuple_elements(self, elts) -> str:
++        if len(elts) == 0:
++            return "()"
++        elif len(elts) == 1:
++            return "%s," % self.visit(elts[0])
+         else:
++            return ", ".join(self.visit(e) for e in elts)
++
++    def visit_Tuple(self, node: ast.Tuple) -> str:
++        # Always parenthesize tuple literals.
++        # This is important for signatures/default values where "1, 2" would
++        # otherwise be interpreted as multiple arguments.
++        if not node.elts:
+             return "()"
++        else:
++            return "(%s)" % self._visit_tuple_elements(node.elts)
+ 
+     if sys.version_info >= (3, 6):
+         def visit_Constant(self, node: ast.Constant) -> str:

@@ -1,0 +1,108 @@
+diff --git a/django/contrib/staticfiles/storage.py b/django/contrib/staticfiles/storage.py
+index 494890cc23..45e362d514 100644
+--- a/django/contrib/staticfiles/storage.py
++++ b/django/contrib/staticfiles/storage.py
+@@ -214,38 +214,95 @@ class HashedFilesMixin:
+         If either of these are performed on a file, then that file is considered
+         post-processed.
+         """
+-        # don't even dare to process the files if we're in dry run mode
++        # Don't even dare to process the files if we're in dry run mode.
+         if dry_run:
+             return
+ 
+-        # where to store the new paths
++        # Where to store the new paths.
+         hashed_files = {}
+ 
+-        # build a list of adjustable files
++        # Build a list of adjustable files.
+         adjustable_paths = [
+             path for path in paths
+             if matches_patterns(path, self._patterns)
+         ]
++        adjustable_paths_set = set(adjustable_paths)
++
++        # Collect final results for adjustable files and yield them once, after all
++        # processing passes have stabilized.
++        adjustable_results = {}
++        adjustable_errors = {}
++
++        def update_adjustable(pass_results, pass_errors):
++            """
++            Merge a single pass' results/errors for adjustable files.
++
++            If a file had any errors in a pass, treat that file as errored for
++            that pass (even if _post_process() also yielded a "success" tuple).
++            """
++            for name in adjustable_paths:
++                if name in pass_errors:
++                    adjustable_errors[name] = pass_errors[name]
++                    adjustable_results.pop(name, None)
++                elif name in pass_results:
++                    adjustable_results[name] = pass_results[name]
++                    adjustable_errors.pop(name, None)
++
+         # Do a single pass first. Post-process all files once, then repeat for
+         # adjustable files.
+-        for name, hashed_name, processed, _ in self._post_process(paths, adjustable_paths, hashed_files):
+-            yield name, hashed_name, processed
++        pass_results = {}
++        pass_errors = {}
++        for name, hashed_name, processed, _ in self._post_process(
++            paths, adjustable_paths, hashed_files
++        ):
++            if name in adjustable_paths_set:
++                if isinstance(processed, Exception):
++                    pass_errors[name] = processed
++                else:
++                    pass_results[name] = (hashed_name, processed)
++            else:
++                yield name, hashed_name, processed
++        update_adjustable(pass_results, pass_errors)
+ 
+         paths = {path: paths[path] for path in adjustable_paths}
+ 
+         for i in range(self.max_post_process_passes):
+             substitutions = False
+-            for name, hashed_name, processed, subst in self._post_process(paths, adjustable_paths, hashed_files):
+-                yield name, hashed_name, processed
++            pass_results = {}
++            pass_errors = {}
++            for name, hashed_name, processed, subst in self._post_process(
++                paths, adjustable_paths, hashed_files
++            ):
++                if isinstance(processed, Exception):
++                    pass_errors[name] = processed
++                else:
++                    pass_results[name] = (hashed_name, processed)
+                 substitutions = substitutions or subst
++            update_adjustable(pass_results, pass_errors)
+ 
+             if not substitutions:
+                 break
+ 
+         if substitutions:
+             yield 'All', None, RuntimeError('Max post-process passes exceeded.')
++            return
++
++        # Yield adjustable files once, with their final hashed name (or final error).
++        def path_level(name):
++            return len(name.split(os.sep))
++
++        for name in sorted(adjustable_paths, key=path_level, reverse=True):
++            if name in adjustable_errors:
++                yield name, None, adjustable_errors[name]
++            else:
++                hashed_name, processed = adjustable_results.get(name, (None, False))
++                yield name, hashed_name, processed
++
++        # Don't update the mapping if there were any errors.
++        if adjustable_errors:
++            return
+ 
+-        # Store the processed paths
++        # Store the processed paths.
+         self.hashed_files.update(hashed_files)
+ 
+     def _post_process(self, paths, adjustable_paths, hashed_files):

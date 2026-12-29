@@ -1,0 +1,53 @@
+diff --git a/django/template/autoreload.py b/django/template/autoreload.py
+index 84c8554165..146ace83c9 100644
+--- a/django/template/autoreload.py
++++ b/django/template/autoreload.py
+@@ -8,25 +8,39 @@ from django.utils.autoreload import autoreload_started, file_changed, is_django_
+ 
+ 
+ def get_template_directories():
+-    # Iterate through each template backend and find
+-    # any template_loader that has a 'get_dirs' method.
+-    # Collect the directories, filtering out Django templates.
++    # Iterate through each template backend and find any template_loader that has
++    # a 'get_dirs' method. Collect the directories, filtering out Django
++    # templates.
++    #
++    # Ignore empty directory values (e.g. ``DIRS=['']``). Since Django 3.2.4,
++    # template directories are normalized using pathlib.Path and an empty string
++    # becomes ``Path('.')``. When combined with ``Path.cwd()``, this resolves to
++    # the project root and causes template autoreload to treat most filesystem
++    # changes as template changes, preventing code reloads.
+     cwd = Path.cwd()
+     items = set()
+     for backend in engines.all():
+         if not isinstance(backend, DjangoTemplates):
+             continue
+ 
+-        items.update(cwd / to_path(dir) for dir in backend.engine.dirs)
++        for directory in backend.engine.dirs:
++            if directory is None:
++                continue
++            if isinstance(directory, str) and not directory.strip():
++                continue
++            items.add(cwd / to_path(directory))
+ 
+         for loader in backend.engine.template_loaders:
+             if not hasattr(loader, "get_dirs"):
+                 continue
+-            items.update(
+-                cwd / to_path(directory)
+-                for directory in loader.get_dirs()
+-                if not is_django_path(directory)
+-            )
++            for directory in loader.get_dirs():
++                if directory is None:
++                    continue
++                if isinstance(directory, str) and not directory.strip():
++                    continue
++                if is_django_path(directory):
++                    continue
++                items.add(cwd / to_path(directory))
+     return items
+ 
+ 

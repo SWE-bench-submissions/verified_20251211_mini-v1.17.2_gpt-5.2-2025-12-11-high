@@ -1,0 +1,64 @@
+diff --git a/xarray/core/nanops.py b/xarray/core/nanops.py
+index 41c8d258..d60b8786 100644
+--- a/xarray/core/nanops.py
++++ b/xarray/core/nanops.py
+@@ -26,24 +26,46 @@ def _maybe_null_out(result, axis, mask, min_count=1):
+     """
+     xarray version of pandas.core.nanops._maybe_null_out
+     """
+-    if hasattr(axis, "__len__"):  # if tuple or list
+-        raise ValueError(
+-            "min_count is not available for reduction with more than one dimensions."
+-        )
++    is_dask = isinstance(result, dask_array_type) or isinstance(mask, dask_array_type)
+ 
+-    if axis is not None and getattr(result, "ndim", False):
+-        null_mask = (mask.shape[axis] - mask.sum(axis) - min_count) < 0
++    # Determine number of non-null values contributing to each reduced result.
++    if axis is None:
++        valid_count = mask.size - mask.sum()
++    else:
++        if hasattr(axis, "__len__"):  # tuple/list of axes
++            axes = tuple(axis)
++        else:
++            axes = (axis,)
++
++        # normalize negative axes
++        axes = tuple([ax if ax >= 0 else mask.ndim + ax for ax in axes])
++
++        size_along_axes = np.take(mask.shape, axes).prod()
++        valid_count = size_along_axes - mask.sum(axis=axes)
++
++    null_mask = valid_count < min_count
++
++    # Dask: can't cheaply evaluate null_mask.any() without computing, so apply
++    # masking lazily via where().
++    if is_dask:
++        dtype, fill_value = dtypes.maybe_promote(result.dtype)
++        result = result.astype(dtype)
++        return where_method(result, ~null_mask, fill_value)
++
++    # Eager: only promote dtype if we actually need to mask something out.
++    if getattr(result, "ndim", 0):
+         if null_mask.any():
+             dtype, fill_value = dtypes.maybe_promote(result.dtype)
+             result = result.astype(dtype)
+             result[null_mask] = fill_value
+-
+-    elif getattr(result, "dtype", None) not in dtypes.NAT_TYPES:
+-        null_mask = mask.size - mask.sum()
+-        if null_mask < min_count:
+-            result = np.nan
+-
+-    return result
++        return result
++    else:
++        if bool(null_mask):
++            _, fill_value = dtypes.maybe_promote(
++                getattr(result, "dtype", np.dtype("float64"))
++            )
++            return fill_value
++        return result
+ 
+ 
+ def _nan_argminmax_object(func, fill_value, value, axis=None, **kwargs):

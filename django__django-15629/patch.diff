@@ -1,0 +1,60 @@
+diff --git a/django/db/backends/mysql/schema.py b/django/db/backends/mysql/schema.py
+index 562b209eef..32c57b082d 100644
+--- a/django/db/backends/mysql/schema.py
++++ b/django/db/backends/mysql/schema.py
+@@ -116,6 +116,18 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+                 [effective_default],
+             )
+ 
++
++    def alter_field(self, model, old_field, new_field, strict=False):
++        old = getattr(self, "_alter_column_collation_old_field", None)
++        self._alter_column_collation_old_field = old_field
++        try:
++            super().alter_field(model, old_field, new_field, strict=strict)
++        finally:
++            if old is None:
++                del self._alter_column_collation_old_field
++            else:
++                self._alter_column_collation_old_field = old
++
+     def _field_should_be_indexed(self, model, field):
+         if not super()._field_should_be_indexed(model, field):
+             return False
+@@ -169,6 +181,16 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+         new_type = self._set_field_new_type_null_status(old_field, new_type)
+         return super()._alter_column_type_sql(model, old_field, new_field, new_type)
+ 
++
++    def _alter_column_collation_sql(self, model, new_field, new_type, new_collation):
++        old_field = (
++            getattr(self, "_alter_column_collation_old_field", None) or new_field
++        )
++        new_type = self._set_field_new_type_null_status(old_field, new_type)
++        return super()._alter_column_collation_sql(
++            model, new_field, new_type, new_collation
++        )
++
+     def _rename_field_sql(self, table, old_field, new_field, new_type):
+         new_type = self._set_field_new_type_null_status(old_field, new_type)
+         return super()._rename_field_sql(table, old_field, new_field, new_type)
+diff --git a/django/db/models/fields/related.py b/django/db/models/fields/related.py
+index fad5560486..89c4b3974c 100644
+--- a/django/db/models/fields/related.py
++++ b/django/db/models/fields/related.py
+@@ -1180,7 +1180,14 @@ class ForeignKey(ForeignObject):
+         return self.target_field.rel_db_type(connection=connection)
+ 
+     def db_parameters(self, connection):
+-        return {"type": self.db_type(connection), "check": self.db_check(connection)}
++        db_params = {
++            "type": self.db_type(connection),
++            "check": self.db_check(connection),
++        }
++        target_db_params = self.target_field.db_parameters(connection)
++        if collation := target_db_params.get("collation"):
++            db_params["collation"] = collation
++        return db_params
+ 
+     def convert_empty_strings(self, value, expression, connection):
+         if (not value) and isinstance(value, str):

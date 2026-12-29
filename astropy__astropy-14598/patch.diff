@@ -1,0 +1,117 @@
+diff --git a/astropy/io/fits/card.py b/astropy/io/fits/card.py
+index 1b3285ddce..eb35740089 100644
+--- a/astropy/io/fits/card.py
++++ b/astropy/io/fits/card.py
+@@ -844,26 +844,26 @@ class Card(_Verify):
+             comments = []
+             keyword = None
+             for card in self._itersubcards():
+-                kw, vc = card._split()
+                 if keyword is None:
+-                    keyword = kw
++                    keyword = card.keyword
+ 
+                 if keyword in self._commentary_keywords:
++                    # For commentary cards the remainder of each card image is
++                    # already "raw text"; join them directly.
++                    _, vc = card._split()
+                     values.append(vc)
+                     continue
+ 
+-                # Should match a string followed by a comment; if not it
+-                # might be an invalid Card, so we just take it verbatim
+-                m = self._strg_comment_RE.match(vc)
+-                if not m:
+-                    return kw, vc
+-
+-                value = m.group("strg") or ""
+-                value = value.rstrip().replace("''", "'")
+-                if value and value[-1] == "&":
++                # For CONTINUE long-string cards, rely on each subcard's parsed
++                # value/comment (which correctly handles FITS escaping) rather than
++                # regex-parsing the raw value/comment field, which can be confused
++                # by escaped quotes.
++                value = (card.value or "").rstrip()
++                if value.endswith("&"):
+                     value = value[:-1]
+                 values.append(value)
+-                comment = m.group("comm")
++
++                comment = card.comment
+                 if comment:
+                     comments.append(comment.rstrip())
+ 
+@@ -871,7 +871,10 @@ class Card(_Verify):
+                 valuecomment = "".join(values)
+             else:
+                 # CONTINUE card
+-                valuecomment = f"'{''.join(values)}' / {' '.join(comments)}"
++                # Re-escape any single quotes in the reconstructed logical
++                # value so that _parse_value() sees a valid FITS string.
++                _val = ''.join(values).replace("'", "''")
++                valuecomment = f"'{_val}' / {' '.join(comments)}"
+             return keyword, valuecomment
+ 
+         if self.keyword in self._special_keywords:
+@@ -1041,6 +1044,52 @@ class Card(_Verify):
+                 output = output[: Card.length]
+         return output
+ 
++
++    def _split_escaped_longstring_value(self, value, maxlen):
++        """Split an already FITS-escaped string (single-quotes doubled) into
++        chunks of at most ``maxlen`` characters without splitting inside an
++        escaped quote pair (i.e., between the two quotes in ``''``).
++
++        This is used for writing CONTINUE long-string cards.
++        """
++        chunks = []
++        n = len(value)
++        i = 0
++        while i < n:
++            # Last chunk
++            if i + maxlen >= n:
++                chunks.append(value[i:])
++                break
++
++            end = i + maxlen
++
++            # Prefer to break after the last space within the window, as long as
++            # that does not create an empty chunk (mimics _words_group behavior).
++            sp = value.rfind(" ", i, end)
++            if sp > i:
++                end = sp + 1
++
++            # If we're splitting inside a run of quotes, make sure we split
++            # between quote pairs by forcing an even offset from the start of
++            # the run.
++            if end < n and value[end - 1] == "'" and value[end] == "'":
++                run_start = end - 1
++                while run_start > 0 and value[run_start - 1] == "'":
++                    run_start -= 1
++                # Allowed split points within a quote run are at even offsets
++                # from the run start.
++                if (end - run_start) % 2 == 1:
++                    end -= 1
++
++            if end <= i:
++                # Fallback: should be extremely rare; ensure progress
++                end = min(i + maxlen, n)
++
++            chunks.append(value[i:end])
++            i = end
++
++        return chunks
++
+     def _format_long_image(self):
+         """
+         Break up long string value/comment into ``CONTINUE`` cards.
+@@ -1058,7 +1107,7 @@ class Card(_Verify):
+ 
+         # do the value string
+         value = self._value.replace("'", "''")
+-        words = _words_group(value, value_length)
++        words = self._split_escaped_longstring_value(value, value_length)
+         for idx, word in enumerate(words):
+             if idx == 0:
+                 headstr = "{:{len}}= ".format(self.keyword, len=KEYWORD_LENGTH)

@@ -1,0 +1,122 @@
+diff --git a/mytest.py b/mytest.py
+new file mode 100644
+index 000000000..73cdb8bcc
+--- /dev/null
++++ b/mytest.py
+@@ -0,0 +1 @@
++a=1
+diff --git a/pylint/config/utils.py b/pylint/config/utils.py
+index 8c790416f..4f2f0cb58 100644
+--- a/pylint/config/utils.py
++++ b/pylint/config/utils.py
+@@ -207,6 +207,7 @@ PREPROCESSABLE_OPTIONS: dict[
+     "--output": (True, _set_output),
+     "--load-plugins": (True, _add_plugins),
+     "--verbose": (False, _set_verbose_mode),
++    "-v": (False, _set_verbose_mode),
+     "--enable-all-extensions": (False, _enable_all_extensions),
+ }
+ 
+@@ -215,10 +216,32 @@ def _preprocess_options(run: Run, args: Sequence[str]) -> list[str]:
+     """Preprocess options before full config parsing has started."""
+     processed_args: list[str] = []
+ 
++    bool_true = {"1", "y", "yes", "true", "on"}
++    bool_false = {"0", "n", "no", "false", "off"}
++
++    def _is_bool_literal(val: str) -> bool:
++        lowered = val.lower()
++        return lowered in bool_true or lowered in bool_false
++
++    def _bool_literal_value(val: str) -> bool:
++        lowered = val.lower()
++        if lowered in bool_true:
++            return True
++        if lowered in bool_false:
++            return False
++        raise AssertionError("Expected a boolean literal")
++
+     i = 0
+     while i < len(args):
+         argument = args[i]
+-        if not argument.startswith("--"):
++
++        # Respect end-of-options marker: everything after this is positional.
++        if argument == "--":
++            processed_args.extend(args[i:])
++            break
++
++        # Only options (short or long) are considered for preprocessing.
++        if not argument.startswith("-") or argument == "-":
+             processed_args.append(argument)
+             i += 1
+             continue
+@@ -234,16 +257,35 @@ def _preprocess_options(run: Run, args: Sequence[str]) -> list[str]:
+             continue
+ 
+         takearg, cb = PREPROCESSABLE_OPTIONS[option]
+-
+-        if takearg and value is None:
+-            i += 1
+-            if i >= len(args) or args[i].startswith("-"):
+-                raise ArgumentPreprocessingError(f"Option {option} expects a value")
+-            value = args[i]
+-        elif not takearg and value is not None:
+-            raise ArgumentPreprocessingError(f"Option {option} doesn't expects a value")
+-
+-        cb(run, value)
+-        i += 1
++        consume_count = 1
++
++        if takearg:
++            if value is None:
++                if i + 1 >= len(args) or args[i + 1].startswith("-"):
++                    raise ArgumentPreprocessingError(f"Option {option} expects a value")
++                value = args[i + 1]
++                consume_count = 2
++            cb(run, value)
++        else:
++            # Backward compatibility: allow boolean-like values to be provided either
++            # with "=" or as a separate token (e.g. --verbose=True or --verbose True).
++            if value is None and i + 1 < len(args) and not args[i + 1].startswith("-"):
++                candidate = args[i + 1]
++                if _is_bool_literal(candidate):
++                    value = candidate
++                    consume_count = 2
++
++            if value is None:
++                cb(run, None)
++            else:
++                # Only accept boolean-like values; otherwise, still report "no value expected".
++                if not _is_bool_literal(value):
++                    raise ArgumentPreprocessingError(
++                        f"Option {option} doesn't expects a value"
++                    )
++                if _bool_literal_value(value):
++                    cb(run, None)
++
++        i += consume_count
+ 
+     return processed_args
+diff --git a/pylint/lint/base_options.py b/pylint/lint/base_options.py
+index c793cc85a..ff3194699 100644
+--- a/pylint/lint/base_options.py
++++ b/pylint/lint/base_options.py
+@@ -539,7 +539,7 @@ def _make_run_options(self: Run) -> Options:
+             "verbose",
+             {
+                 "action": _DoNothingAction,
+-                "kwargs": {},
++                "kwargs": {"nargs": 0},
+                 "short": "v",
+                 "help": "In verbose mode, extra non-checker-related info "
+                 "will be displayed.",
+@@ -550,7 +550,7 @@ def _make_run_options(self: Run) -> Options:
+             "enable-all-extensions",
+             {
+                 "action": _DoNothingAction,
+-                "kwargs": {},
++                "kwargs": {"nargs": 0},
+                 "help": "Load and enable all available extensions. "
+                 "Use --list-extensions to see a list all available extensions.",
+                 "hide_from_config_file": True,

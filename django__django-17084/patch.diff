@@ -1,0 +1,50 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index 280cb967b4..50ed22752a 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -812,6 +812,9 @@ class F(Combinable):
+ 
+     allowed_default = False
+ 
++    contains_aggregate = False
++    contains_over_clause = False
++
+     def __init__(self, name):
+         """
+         Arguments:
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 13a6809dd8..40edd32166 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -403,6 +403,7 @@ class Query(BaseExpression):
+         # Store annotation mask prior to temporarily adding aggregations for
+         # resolving purpose to facilitate their subsequent removal.
+         refs_subquery = False
++        refs_window = False
+         replacements = {}
+         annotation_select_mask = self.annotation_select_mask
+         for alias, aggregate_expr in aggregate_exprs.items():
+@@ -415,10 +416,15 @@ class Query(BaseExpression):
+             # Temporarily add aggregate to annotations to allow remaining
+             # members of `aggregates` to resolve against each others.
+             self.append_annotation_mask([alias])
++            refs_window |= aggregate.contains_over_clause
+             refs_subquery |= any(
+                 getattr(self.annotations[ref], "subquery", False)
+                 for ref in aggregate.get_refs()
+             )
++            refs_window |= any(
++                getattr(self.annotations[ref], "contains_over_clause", False)
++                for ref in aggregate.get_refs()
++            )
+             aggregate = aggregate.replace_expressions(replacements)
+             self.annotations[alias] = aggregate
+             replacements[Ref(alias, aggregate)] = aggregate
+@@ -451,6 +457,7 @@ class Query(BaseExpression):
+             or self.is_sliced
+             or has_existing_aggregation
+             or refs_subquery
++            or refs_window
+             or qualify
+             or self.distinct
+             or self.combinator

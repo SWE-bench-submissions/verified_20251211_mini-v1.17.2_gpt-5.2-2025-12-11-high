@@ -1,0 +1,46 @@
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index b48d0df9c0..a27d6155f9 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -211,6 +211,19 @@ class QuerySet:
+     @query.setter
+     def query(self, value):
+         self._query = value
++        # The QuerySet's behavior isn't fully defined by the SQL query alone.
++        # For example, values()/values_list() change the iterable used to
++        # materialize results. When restoring a Query (e.g. from pickle),
++        # recover any stored evaluation hints from the Query.
++        self._result_cache = None
++        iterable_class = getattr(value, "_queryset_iterable_class", None)
++        if iterable_class is not None:
++            self._iterable_class = iterable_class
++        elif getattr(value, "values_select", ()):
++            # Backward-compatible fallback for pickled Query objects created
++            # before Django stored iterable hints.
++            self._iterable_class = ValuesIterable
++        self._fields = getattr(value, "_queryset_fields", self._fields)
+ 
+     def as_manager(cls):
+         # Address the circular dependency between `Queryset` and `Manager`.
+@@ -829,6 +842,10 @@ class QuerySet:
+         fields += tuple(expressions)
+         clone = self._values(*fields, **expressions)
+         clone._iterable_class = ValuesIterable
++        # Store evaluation hints on the Query so that recreating a QuerySet by
++        # assigning an unpickled Query preserves values()/values_list() output.
++        clone.query._queryset_iterable_class = clone._iterable_class
++        clone.query._queryset_fields = clone._fields
+         return clone
+ 
+     def values_list(self, *fields, flat=False, named=False):
+@@ -860,6 +877,10 @@ class QuerySet:
+             else FlatValuesListIterable if flat
+             else ValuesListIterable
+         )
++        # Store evaluation hints on the Query so that recreating a QuerySet by
++        # assigning an unpickled Query preserves values()/values_list() output.
++        clone.query._queryset_iterable_class = clone._iterable_class
++        clone.query._queryset_fields = clone._fields
+         return clone
+ 
+     def dates(self, field_name, kind, order='ASC'):

@@ -1,0 +1,172 @@
+diff --git a/doc/usage/configuration.rst b/doc/usage/configuration.rst
+index eba6904c4..71fcc8775 100644
+--- a/doc/usage/configuration.rst
++++ b/doc/usage/configuration.rst
+@@ -2475,6 +2475,21 @@ Options for the linkcheck builder
+ 
+    .. versionadded:: 1.5
+ 
++
++.. confval:: linkcheck_check_local
++
++   If true, the linkcheck builder will also check local (internal) links that do
++   not have an URI scheme (for example: ``other.html`` or ``../path/file``).
++
++   The check is done by resolving the link against the source directory and
++   verifying that the referenced file exists, or that it refers to another
++   document in the Sphinx project (for example ``other.html`` -> ``other``).
++
++   Default is ``False``.
++
++   .. versionadded:: 3.2
++
++
+ .. confval:: linkcheck_auth
+ 
+    Pass authentication information when doing a ``linkcheck`` build.
+diff --git a/sphinx/builders/linkcheck.py b/sphinx/builders/linkcheck.py
+index dd5317087..8cc8b57f6 100644
+--- a/sphinx/builders/linkcheck.py
++++ b/sphinx/builders/linkcheck.py
+@@ -9,6 +9,7 @@
+ """
+ 
+ import json
++import posixpath
+ import queue
+ import re
+ import socket
+@@ -208,37 +209,114 @@ class CheckExternalLinksBuilder(Builder):
+                 else:
+                     return 'redirected', new_url, 0
+ 
++        def check_local_uri() -> Tuple[str, str, int]:
++            parsed = urlparse(uri)
++
++            # For local paths, ignore query params and only validate the path part.
++            # Decode %xx escapes to make local filesystem checks work.
++            req_path = unquote(parsed.path or '')
++            if not req_path:
++                # something like '' (should be filtered earlier) or '?#frag'
++                return 'working', '', 0
++
++            # Check source-tree files first (relative to doc or to srcdir for /-paths)
++            try:
++                _rel_fn, abs_fn = self.env.relfn2path(req_path, docname)
++            except Exception:
++                abs_fn = None
++
++            if abs_fn and path.exists(abs_fn):
++                return 'working', '', 0
++
++            # Then check whether it points to another Sphinx document
++            if req_path.startswith('/'):
++                candidate = req_path[1:]
++            else:
++                candidate = posixpath.join(posixpath.dirname(docname), req_path)
++
++            candidate = posixpath.normpath(candidate)
++            if candidate in ('', '.'):
++                return 'working', '', 0
++
++            # Typical output-file suffixes (linkcheck builder itself does not define one)
++            for ext in ('.html', '.htm', '.xhtml'):
++                if candidate.endswith(ext):
++                    candidate = candidate[:-len(ext)]
++                    break
++
++            # Also accept source suffixes (people sometimes link to the source)
++            suffixes = self.app.config.source_suffix
++            if isinstance(suffixes, dict):
++                source_suffixes = tuple(suffixes.keys())
++            elif isinstance(suffixes, (list, tuple, set)):
++                source_suffixes = tuple(suffixes)
++            else:
++                source_suffixes = (suffixes,)
++
++            for ext in source_suffixes:
++                if ext and candidate.endswith(ext):
++                    candidate = candidate[:-len(ext)]
++                    break
++
++            if (candidate in self.env.found_docs or
++                    (candidate + '/index') in self.env.found_docs):
++                return 'working', '', 0
++
++            return 'broken', __("Local link not found: %s") % uri, 0
++
+         def check() -> Tuple[str, str, int]:
+             # check for various conditions without bothering the network
+             if len(uri) == 0 or uri.startswith(('#', 'mailto:', 'ftp:')):
+                 return 'unchecked', '', 0
+-            elif not uri.startswith(('http:', 'https:')):
+-                return 'local', '', 0
+-            elif uri in self.good:
++
++            cache_key = uri
++            if (self.app.config.linkcheck_check_local and
++                    not uri.startswith(('http:', 'https:')) and
++                    urlparse(uri).scheme == ''):
++                # Local relative paths can resolve differently depending on the document.
++                # Include docname in the cache key to avoid cross-document false hits.
++                cache_key = '%s:%s' % (docname, uri)
++
++            if cache_key in self.good:
+                 return 'working', 'old', 0
+-            elif uri in self.broken:
+-                return 'broken', self.broken[uri], 0
++            elif cache_key in self.broken:
++                return 'broken', self.broken[cache_key], 0
+             elif uri in self.redirected:
+                 return 'redirected', self.redirected[uri][0], self.redirected[uri][1]
++
+             for rex in self.to_ignore:
+                 if rex.match(uri):
+                     return 'ignored', '', 0
+ 
++            if not uri.startswith(('http:', 'https:')):
++                # Only treat "no-scheme" URIs as checkable local paths.
++                # Keep other schemes (e.g. file:, javascript:) as '-local-' for compatibility.
++                if self.app.config.linkcheck_check_local and urlparse(uri).scheme == '':
++                    status, info, code = check_local_uri()
++                    if status == 'working':
++                        self.good.add(cache_key)
++                    elif status == 'broken':
++                        self.broken[cache_key] = info
++                    return status, info, code
++                else:
++                    return 'local', '', 0
++
+             # need to actually check the URI
+             for _ in range(self.app.config.linkcheck_retries):
+                 status, info, code = check_uri()
+-                if status != "broken":
++                if status != 'broken':
+                     break
+ 
+-            if status == "working":
+-                self.good.add(uri)
+-            elif status == "broken":
+-                self.broken[uri] = info
+-            elif status == "redirected":
++            if status == 'working':
++                self.good.add(cache_key)  # cache_key == uri for external links
++            elif status == 'broken':
++                self.broken[cache_key] = info
++            elif status == 'redirected':
+                 self.redirected[uri] = (info, code)
+ 
+             return (status, info, code)
+ 
++
+         while True:
+             uri, docname, lineno = self.wqueue.get()
+             if uri is None:
+@@ -365,6 +443,7 @@ def setup(app: Sphinx) -> Dict[str, Any]:
+     # Anchors starting with ! are ignored since they are
+     # commonly used for dynamic pages
+     app.add_config_value('linkcheck_anchors_ignore', ["^!"], None)
++    app.add_config_value('linkcheck_check_local', False, None)
+ 
+     return {
+         'version': 'builtin',

@@ -1,0 +1,93 @@
+diff --git a/sphinx/addnodes.py b/sphinx/addnodes.py
+index 9bcfaaabf..02f29bec6 100644
+--- a/sphinx/addnodes.py
++++ b/sphinx/addnodes.py
+@@ -394,7 +394,7 @@ def setup(app: "Sphinx") -> Dict[str, Any]:
+     app.add_node(start_of_file)
+     app.add_node(highlightlang)
+     app.add_node(tabular_col_spec)
+-    app.add_node(meta)
++    app.add_node(meta, override=True)
+     app.add_node(pending_xref)
+     app.add_node(number_reference)
+     app.add_node(download_reference)
+diff --git a/sphinx/domains/python.py b/sphinx/domains/python.py
+index 000e2e8d3..2d569a82e 100644
+--- a/sphinx/domains/python.py
++++ b/sphinx/domains/python.py
+@@ -333,6 +333,26 @@ class PyTypedField(PyXrefMixin, TypedField):
+         return super().make_xref(rolename, domain, target, innernode, contnode, env)
+ 
+ 
++class PyVariableField(PyTypedField):
++    """TypedField for :var:/:ivar:/:cvar:.
++
++    These fields describe variables/attributes belonging to the *current*
++    object. If the variable is not documented as an object target, linking
++    it to some unrelated object of the same short name elsewhere is harmful.
++
++    We mark the created xref nodes so the domain resolver can apply
++    stricter, context-only resolution.
++    """
++
++    def make_xref(self, rolename: str, domain: str, target: str,
++                  innernode: "Type[TextlikeNode]" = nodes.emphasis,
++                  contnode: Node = None, env: "BuildEnvironment" = None) -> Node:
++        refnode = super().make_xref(rolename, domain, target, innernode, contnode, env)
++        if isinstance(refnode, addnodes.pending_xref):
++            refnode['py:varfield'] = True
++        return refnode
++
++
+ class PyObject(ObjectDescription):
+     """
+     Description of a general Python object.
+@@ -354,10 +374,10 @@ class PyObject(ObjectDescription):
+                             'keyword', 'kwarg', 'kwparam'),
+                      typerolename='class', typenames=('paramtype', 'type'),
+                      can_collapse=True),
+-        PyTypedField('variable', label=_('Variables'), rolename='obj',
+-                     names=('var', 'ivar', 'cvar'),
+-                     typerolename='class', typenames=('vartype',),
+-                     can_collapse=True),
++        PyVariableField('variable', label=_('Variables'), rolename='obj',
++                        names=('var', 'ivar', 'cvar'),
++                        typerolename='class', typenames=('vartype',),
++                        can_collapse=True),
+         PyGroupedField('exceptions', label=_('Raises'), rolename='exc',
+                        names=('raises', 'raise', 'exception', 'except'),
+                        can_collapse=True),
+@@ -1184,6 +1204,33 @@ class PythonDomain(Domain):
+         modname = node.get('py:module')
+         clsname = node.get('py:class')
+         searchmode = 1 if node.hasattr('refspecific') else 0
++        # Variable docfields (:var:/:ivar:/:cvar:) often describe instance/class
++        # attributes that are not themselves documented as objects. If we apply
++        # the regular 'obj' lookup (including fuzzy suffix matching), Sphinx can
++        # incorrectly link them to an unrelated object of the same short name.
++        #
++        # For such docfields, only resolve within the current class/module scope;
++        # otherwise leave it as plain text.
++        if node.get('py:varfield') and '.' not in target:
++            if target[-2:] == '()':
++                target = target[:-2]
++            candidates = []
++            if clsname:
++                if modname:
++                    candidates.append(modname + '.' + clsname + '.' + target)
++                candidates.append(clsname + '.' + target)
++            elif modname:
++                candidates.append(modname + '.' + target)
++            else:
++                candidates.append(target)
++
++            for cand in candidates:
++                obj = self.objects.get(cand)
++                if obj and obj.objtype in {'attribute', 'data'}:
++                    return make_refnode(builder, fromdocname, obj.docname, obj.node_id,
++                                        contnode, cand)
++            return None
++
+         matches = self.find_obj(env, modname, clsname, target,
+                                 type, searchmode)
+ 

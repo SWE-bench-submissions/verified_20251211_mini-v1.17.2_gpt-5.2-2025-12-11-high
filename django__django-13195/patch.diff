@@ -1,0 +1,91 @@
+diff --git a/django/contrib/messages/storage/cookie.py b/django/contrib/messages/storage/cookie.py
+index 78256ca3b2..8783c7871a 100644
+--- a/django/contrib/messages/storage/cookie.py
++++ b/django/contrib/messages/storage/cookie.py
+@@ -92,7 +92,13 @@ class CookieStorage(BaseStorage):
+                 samesite=settings.SESSION_COOKIE_SAMESITE,
+             )
+         else:
+-            response.delete_cookie(self.cookie_name, domain=settings.SESSION_COOKIE_DOMAIN)
++            response.delete_cookie(
++                self.cookie_name,
++                domain=settings.SESSION_COOKIE_DOMAIN,
++                secure=settings.SESSION_COOKIE_SECURE or None,
++                httponly=settings.SESSION_COOKIE_HTTPONLY or None,
++                samesite=settings.SESSION_COOKIE_SAMESITE,
++            )
+ 
+     def _store(self, messages, response, remove_oldest=True, *args, **kwargs):
+         """
+diff --git a/django/contrib/sessions/middleware.py b/django/contrib/sessions/middleware.py
+index 63013eef7a..d788d52ae1 100644
+--- a/django/contrib/sessions/middleware.py
++++ b/django/contrib/sessions/middleware.py
+@@ -42,6 +42,9 @@ class SessionMiddleware(MiddlewareMixin):
+                 settings.SESSION_COOKIE_NAME,
+                 path=settings.SESSION_COOKIE_PATH,
+                 domain=settings.SESSION_COOKIE_DOMAIN,
++                secure=settings.SESSION_COOKIE_SECURE or None,
++                httponly=settings.SESSION_COOKIE_HTTPONLY or None,
++                samesite=settings.SESSION_COOKIE_SAMESITE,
+             )
+             patch_vary_headers(response, ('Cookie',))
+         else:
+diff --git a/django/http/response.py b/django/http/response.py
+index e00bcacefb..82908f1e9b 100644
+--- a/django/http/response.py
++++ b/django/http/response.py
+@@ -210,13 +210,50 @@ class HttpResponseBase:
+         value = signing.get_cookie_signer(salt=key + salt).sign(value)
+         return self.set_cookie(key, value, **kwargs)
+ 
+-    def delete_cookie(self, key, path='/', domain=None):
++    def delete_cookie(self, key, path='/', domain=None, secure=None, httponly=None,
++                      samesite=None):
++        """
++        Delete a cookie by setting its expiration date in the past.
++
++        ``path`` and ``domain`` should match the cookie you want to delete.
++        ``secure``, ``httponly``, and ``samesite`` can be provided to match the
++        settings used when the cookie was created.
++
++        If any of these attributes aren't provided and the cookie was previously
++        set on this response, the existing values are preserved.
++        """
+         # Most browsers ignore the Set-Cookie header if the cookie name starts
+         # with __Host- or __Secure- and the cookie doesn't use the secure flag.
+-        secure = key.startswith(('__Secure-', '__Host-'))
++        secure_required = key.startswith(('__Secure-', '__Host-'))
++
++        # Preserve values from a cookie already set on this response.
++        if key in self.cookies:
++            cookie = self.cookies[key]
++            if domain is None and cookie['domain']:
++                domain = cookie['domain']
++            if path == '/' and cookie['path']:
++                path = cookie['path']
++            if samesite is None and cookie['samesite']:
++                samesite = cookie['samesite']
++            if secure is None and cookie['secure']:
++                secure = True
++            if httponly is None and cookie['httponly']:
++                httponly = True
++
++        if secure is None:
++            secure = secure_required
++        else:
++            secure = secure or secure_required
++
+         self.set_cookie(
+-            key, max_age=0, path=path, domain=domain, secure=secure,
++            key,
++            max_age=0,
+             expires='Thu, 01 Jan 1970 00:00:00 GMT',
++            path=path,
++            domain=domain,
++            secure=secure,
++            httponly=httponly,
++            samesite=samesite,
+         )
+ 
+     # Common methods used by subclasses

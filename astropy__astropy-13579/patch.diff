@@ -1,0 +1,39 @@
+diff --git a/astropy/wcs/wcsapi/wrappers/sliced_wcs.py b/astropy/wcs/wcsapi/wrappers/sliced_wcs.py
+index d7605b078c..722d314476 100644
+--- a/astropy/wcs/wcsapi/wrappers/sliced_wcs.py
++++ b/astropy/wcs/wcsapi/wrappers/sliced_wcs.py
+@@ -244,6 +244,25 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
+ 
+     def world_to_pixel_values(self, *world_arrays):
+         world_arrays = tuple(map(np.asanyarray, world_arrays))
++
++        # When calling the underlying (unsliced) WCS we need to provide values
++        # for all world dimensions, including those that have been dropped by
++        # slicing. Using an arbitrary placeholder can yield incorrect results
++        # for WCS solutions where dropped pixel dimensions are coupled into kept
++        # world dimensions (e.g., via a PC matrix). Therefore we fill dropped
++        # world dimensions with the world coordinate values corresponding to the
++        # fixed (sliced) pixel coordinates.
++        dropped_world_values = None
++        if self._wcs.world_n_dim != self.world_n_dim:
++            world_all = self._pixel_to_world_values_all(*[0] * len(self._pixel_keep))
++            if self._wcs.world_n_dim == 1:
++                world_all = (world_all,)
++            dropped_world_values = {
++                iworld: world_all[iworld]
++                for iworld in range(self._wcs.world_n_dim)
++                if iworld not in self._world_keep
++            }
++
+         world_arrays_new = []
+         iworld_curr = -1
+         for iworld in range(self._wcs.world_n_dim):
+@@ -251,7 +270,7 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
+                 iworld_curr += 1
+                 world_arrays_new.append(world_arrays[iworld_curr])
+             else:
+-                world_arrays_new.append(1.)
++                world_arrays_new.append(dropped_world_values[iworld])
+ 
+         world_arrays_new = np.broadcast_arrays(*world_arrays_new)
+         pixel_arrays = list(self._wcs.world_to_pixel_values(*world_arrays_new))
